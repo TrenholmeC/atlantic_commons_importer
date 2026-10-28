@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title><%= it.t('siteTitle') %></title>
+  <title data-i18n="siteTitle"><%= it.t('siteTitle') %></title>
   <link rel="stylesheet" href="/css/form.css" />
 </head>
 <body>
   <nav class="lang-switch">
-    <a href="<%= it.currentPath %>?lang=en"<% if (it.lang === 'en') { %> class="active"<% } %>>EN</a>
-    <a href="<%= it.currentPath %>?lang=fr-ca"<% if (it.lang === 'fr-ca') { %> class="active"<% } %>>FR</a>
+    <button type="button" data-lang="en"<% if (it.lang === 'en') { %> class="active"<% } %>>EN</button>
+    <button type="button" data-lang="fr-ca"<% if (it.lang === 'fr-ca') { %> class="active"<% } %>>FR</button>
   </nav>
-  <h1><%= it.t('siteTitle') %></h1>
-  <p><%= it.t('chooseSchemaIntro') %></p>
+  <h1 data-i18n="siteTitle"><%= it.t('siteTitle') %></h1>
+  <p data-i18n="chooseSchemaIntro"><%= it.t('chooseSchemaIntro') %></p>
   <ul class="schema-list">
     <% it.schemas.forEach(function(schema){ %>
     <li>
@@ -21,5 +21,8 @@
     </li>
     <% }); %>
   </ul>
+
+  <script>window.__I18N__ = <%~ it.i18nJson %>;</script>
+  <script src="/js/lang-switch.js" defer></script>
 </body>
 </html>

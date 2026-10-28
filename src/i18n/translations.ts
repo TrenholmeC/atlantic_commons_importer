@@ -60,6 +60,16 @@ const strings = {
 
 export type StringKey = keyof typeof strings;
 
+/**
+ * The full bilingual dictionary, exposed so it can be embedded in each
+ * rendered page for `public/js/lang-switch.js` to consult client-side: the
+ * UI language now lives in the browser's localStorage (DESIGN.md §9), so
+ * after the initial server-rendered guess, switching or re-applying a
+ * stored preference happens by re-running this same lookup in the browser
+ * rather than round-tripping to the server.
+ */
+export const ALL_STRINGS: Record<StringKey, Record<UiLang, string>> = strings;
+
 export function translator(lang: UiLang): (key: StringKey, vars?: Record<string, string>) => string {
   return (key, vars = {}) => {
     let text: string = strings[key][lang];

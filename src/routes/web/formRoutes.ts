@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import { Router, type Request } from 'express';
+import { Router } from 'express';
 import 'express-session';
 import { Eta } from 'eta';
 import type { SchemaRegistry } from '../../schema/loadSchemas';
@@ -8,33 +8,45 @@ import type { PropertySpec } from '../../schema/schemaTypes';
 import { parserRegistry } from '../../datatypes/registry';
 import type { DatatypeParser } from '../../datatypes/types';
 import { buildItemPayload, type FormSubmission } from './formPayload';
-import { isUiLang, translator, type UiLang } from '../../i18n/translations';
+import { ALL_STRINGS, translator, type UiLang } from '../../i18n/translations';
 
-// Additive module augmentation: the form router stores a CSRF token and the
-// chosen UI language in the existing express-session (sessions are already
-// cookie-backed per DESIGN.md §7/§11), so it needs two extra fields on
-// SessionData. This does not touch any other module's use of the session.
+// Additive module augmentation: the form router stores a CSRF token in the
+// existing express-session (sessions are already cookie-backed per
+// DESIGN.md §7/§11). This does not touch any other module's use of the
+// session. The UI language itself is no longer session state — see below.
 declare module 'express-session' {
   interface SessionData {
     csrfToken?: string;
-    uiLang?: UiLang;
   }
 }
 
 /**
- * The UI language (English/Canadian French — DESIGN.md §9) is a `?lang=`
- * query param on any form route, persisted into the session so it sticks
- * across navigation without needing to be repeated on every link. Falls
- * back to English when neither is set.
+ * The UI language (English/Canadian French — DESIGN.md §9) lives in the
+ * browser's localStorage, not server state: `public/js/lang-switch.js`
+ * applies a stored preference (or, failing that, the browser's own
+ * language) on every page load without a round trip. This function only
+ * picks the *initial server-rendered guess* — for the first-ever request
+ * (nothing in localStorage yet) and for clients with JS disabled — from
+ * the `Accept-Language` request header, so the un-enhanced render is
+ * already a reasonable match rather than always defaulting to English.
  */
-function resolveUiLang(req: Request): UiLang {
-  const queryLang = req.query.lang;
-  if (isUiLang(queryLang)) {
-    req.session.uiLang = queryLang;
-    return queryLang;
+function resolveAcceptLanguage(header: string | undefined): UiLang {
+  if (!header) return 'en';
+  const tags = header
+    .split(',')
+    .map((part) => part.split(';')[0]?.trim().toLowerCase())
+    .filter((tag): tag is string => Boolean(tag));
+  for (const tag of tags) {
+    // fr-ca is the only French variant this project supports (DESIGN.md
+    // §1/§4) — any French tag (fr, fr-FR, fr-CA, ...) maps to it.
+    if (tag.startsWith('fr')) return 'fr-ca';
+    if (tag.startsWith('en')) return 'en';
   }
-  return req.session.uiLang ?? 'en';
+  return 'en';
 }
+
+/** Static regardless of request — computed once, not per render. */
+const I18N_JSON = JSON.stringify(ALL_STRINGS);
 
 const eta = new Eta({
   views: path.join(__dirname, '../../views'),
@@ -94,13 +106,13 @@ export function createFormRouter(registry: SchemaRegistry): Router {
   const router = Router();
 
   router.get('/', (req, res) => {
-    const lang = resolveUiLang(req);
+    const lang = resolveAcceptLanguage(req.headers['accept-language']);
     const schemas = registry.list().map(({ id, label, description }) => ({ id, label, description }));
-    res.type('html').send(eta.render('index', { schemas, lang, t: translator(lang), currentPath: req.path }));
+    res.type('html').send(eta.render('index', { schemas, lang, t: translator(lang), i18nJson: I18N_JSON }));
   });
 
   router.get('/items/new/:schemaId', (req, res) => {
-    const lang = resolveUiLang(req);
+    const lang = resolveAcceptLanguage(req.headers['accept-language']);
     const t = translator(lang);
     const schema = registry.get(req.params.schemaId);
     if (!schema) {
@@ -109,10 +121,11 @@ export function createFormRouter(registry: SchemaRegistry): Router {
         .type('html')
         .send(
           eta.render('error', {
-            message: t('unknownSchema', { id: req.params.schemaId }),
+            messageKey: 'unknownSchema',
+            messageVars: { id: req.params.schemaId },
             lang,
             t,
-            currentPath: req.path,
+            i18nJson: I18N_JSON,
           }),
         );
       return;
@@ -121,11 +134,11 @@ export function createFormRouter(registry: SchemaRegistry): Router {
     const csrfToken = ensureCsrfToken(req.session);
     const fields = schema.properties.map(toRenderedField);
 
-    res.type('html').send(eta.render('form', { schema, fields, csrfToken, lang, t, currentPath: req.path }));
+    res.type('html').send(eta.render('form', { schema, fields, csrfToken, lang, t, i18nJson: I18N_JSON }));
   });
 
   router.post('/items/new/:schemaId', async (req, res) => {
-    const lang = resolveUiLang(req);
+    const lang = resolveAcceptLanguage(req.headers['accept-language']);
     const t = translator(lang);
     const schema = registry.get(req.params.schemaId);
     if (!schema) {
@@ -134,10 +147,11 @@ export function createFormRouter(registry: SchemaRegistry): Router {
         .type('html')
         .send(
           eta.render('error', {
-            message: t('unknownSchema', { id: req.params.schemaId }),
+            messageKey: 'unknownSchema',
+            messageVars: { id: req.params.schemaId },
             lang,
             t,
-            currentPath: req.path,
+            i18nJson: I18N_JSON,
           }),
         );
       return;
@@ -148,7 +162,7 @@ export function createFormRouter(registry: SchemaRegistry): Router {
       res
         .status(403)
         .type('html')
-        .send(eta.render('error', { message: t('invalidCsrf'), lang, t, currentPath: req.path }));
+        .send(eta.render('error', { messageKey: 'invalidCsrf', messageVars: {}, lang, t, i18nJson: I18N_JSON }));
       return;
     }
 
@@ -182,7 +196,7 @@ export function createFormRouter(registry: SchemaRegistry): Router {
           payload: JSON.stringify(payload, null, 2),
           lang,
           t,
-          currentPath: req.path,
+          i18nJson: I18N_JSON,
         }),
       );
     } catch (err) {
@@ -194,7 +208,7 @@ export function createFormRouter(registry: SchemaRegistry): Router {
           payload: JSON.stringify(payload, null, 2),
           lang,
           t,
-          currentPath: req.path,
+          i18nJson: I18N_JSON,
         }),
       );
     }

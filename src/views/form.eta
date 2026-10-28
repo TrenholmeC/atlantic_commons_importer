@@ -3,23 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title><%= it.t('createItemTitle', { schema: it.schema.label }) %></title>
+  <title data-i18n="createItemTitle" data-i18n-vars="<%= JSON.stringify({ schema: it.schema.label }) %>"><%= it.t('createItemTitle', { schema: it.schema.label }) %></title>
   <link rel="stylesheet" href="/css/form.css" />
 </head>
 <body>
   <nav class="lang-switch">
-    <a href="<%= it.currentPath %>?lang=en"<% if (it.lang === 'en') { %> class="active"<% } %>>EN</a>
-    <a href="<%= it.currentPath %>?lang=fr-ca"<% if (it.lang === 'fr-ca') { %> class="active"<% } %>>FR</a>
+    <button type="button" data-lang="en"<% if (it.lang === 'en') { %> class="active"<% } %>>EN</button>
+    <button type="button" data-lang="fr-ca"<% if (it.lang === 'fr-ca') { %> class="active"<% } %>>FR</button>
   </nav>
-  <p><a href="/"><%= it.t('backToAllSchemas') %></a></p>
-  <h1><%= it.t('createItemHeading', { schema: it.schema.label }) %></h1>
+  <p><a href="/" data-i18n="backToAllSchemas"><%= it.t('backToAllSchemas') %></a></p>
+  <h1 data-i18n="createItemHeading" data-i18n-vars="<%= JSON.stringify({ schema: it.schema.label }) %>"><%= it.t('createItemHeading', { schema: it.schema.label }) %></h1>
   <p class="hint"><%= it.schema.description %></p>
 
   <form id="item-form" method="post" action="/items/new/<%= it.schema.id %>" data-schema-id="<%= it.schema.id %>">
     <input type="hidden" name="_csrf" value="<%= it.csrfToken %>" />
 
     <fieldset>
-      <legend><%= it.t('labelsLegend') %></legend>
+      <legend data-i18n="labelsLegend"><%= it.t('labelsLegend') %></legend>
       <% it.schema.labelLanguages.forEach(function(lang){ %>
       <label class="lang-field">
         <span class="lang-code"><%= lang %></span>
@@ -29,7 +29,7 @@
     </fieldset>
 
     <fieldset>
-      <legend><%= it.t('descriptionsLegend') %></legend>
+      <legend data-i18n="descriptionsLegend"><%= it.t('descriptionsLegend') %></legend>
       <% it.schema.labelLanguages.forEach(function(lang){ %>
       <label class="lang-field">
         <span class="lang-code"><%= lang %></span>
@@ -41,7 +41,7 @@
     <% it.fields.forEach(function(field){ %>
     <fieldset data-pid="<%= field.pid %>" data-repeatable="<%= field.repeatable ? '1' : '0' %>">
       <legend>
-        <%= field.labels[it.lang] || field.labels.en %>
+        <span data-label-en="<%= field.labels.en %>" data-label-fr-ca="<%= field.labels['fr-ca'] || '' %>"><%= field.labels[it.lang] || field.labels.en %></span>
         (<%= field.pid %>)<% if (field.cardinality.min > 0) { %> *<% } %>
       </legend>
 
@@ -64,25 +64,27 @@
         <template data-pid="<%= field.pid %>">
           <div class="value-row">
             <input type="text" name="properties[<%= field.pid %>][]" />
-            <button type="button" class="remove-value-btn"><%= it.t('removeValue') %></button>
+            <button type="button" class="remove-value-btn" data-i18n="removeValue"><%= it.t('removeValue') %></button>
           </div>
         </template>
-        <button type="button" class="add-value-btn" data-pid="<%= field.pid %>"><%= it.t('addAnotherValue') %></button>
+        <button type="button" class="add-value-btn" data-pid="<%= field.pid %>" data-i18n="addAnotherValue"><%= it.t('addAnotherValue') %></button>
       <% } %>
 
       <div class="hint">
-        <%= it.t('datatypeLabel') %> <%= field.datatype %>
+        <span data-i18n="datatypeLabel"><%= it.t('datatypeLabel') %></span> <%= field.datatype %>
         <% if (!field.hasParser) { %>
-          <%= it.t('noParserHint') %>
+          <span data-i18n="noParserHint"><%= it.t('noParserHint') %></span>
         <% } %>
       </div>
     </fieldset>
     <% }); %>
 
-    <button type="submit"><%= it.t('createItemButton') %></button>
+    <button type="submit" data-i18n="createItemButton"><%= it.t('createItemButton') %></button>
   </form>
 
+  <script>window.__I18N__ = <%~ it.i18nJson %>;</script>
   <script src="/js/repeatable-field.js" defer></script>
   <script src="/js/form-submit.js" defer></script>
+  <script src="/js/lang-switch.js" defer></script>
 </body>
 </html>

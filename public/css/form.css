@@ -14,15 +14,18 @@ body {
   font-size: 0.85em;
 }
 
-.lang-switch a {
+.lang-switch button {
   padding: 0.15rem 0.5rem;
   border: 1px solid #ccc;
   border-radius: 4px;
-  text-decoration: none;
+  background: #fff;
   color: #1a1a1a;
+  font: inherit;
+  font-size: inherit;
+  cursor: pointer;
 }
 
-.lang-switch a.active {
+.lang-switch button.active {
   background: #1a1a1a;
   color: #fff;
   border-color: #1a1a1a;

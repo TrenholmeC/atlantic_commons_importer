@@ -2,16 +2,19 @@
 <html lang="<%= it.lang %>">
 <head>
   <meta charset="utf-8" />
-  <title><%= it.t('errorPageTitle') %></title>
+  <title data-i18n="errorPageTitle"><%= it.t('errorPageTitle') %></title>
   <link rel="stylesheet" href="/css/form.css" />
 </head>
 <body>
   <nav class="lang-switch">
-    <a href="<%= it.currentPath %>?lang=en"<% if (it.lang === 'en') { %> class="active"<% } %>>EN</a>
-    <a href="<%= it.currentPath %>?lang=fr-ca"<% if (it.lang === 'fr-ca') { %> class="active"<% } %>>FR</a>
+    <button type="button" data-lang="en"<% if (it.lang === 'en') { %> class="active"<% } %>>EN</button>
+    <button type="button" data-lang="fr-ca"<% if (it.lang === 'fr-ca') { %> class="active"<% } %>>FR</button>
   </nav>
-  <p><a href="/"><%= it.t('backToAllSchemas') %></a></p>
-  <h1 class="error"><%= it.t('errorHeading') %></h1>
-  <p><%= it.message %></p>
+  <p><a href="/" data-i18n="backToAllSchemas"><%= it.t('backToAllSchemas') %></a></p>
+  <h1 class="error" data-i18n="errorHeading"><%= it.t('errorHeading') %></h1>
+  <p data-i18n="<%= it.messageKey %>" data-i18n-vars="<%= JSON.stringify(it.messageVars) %>"><%= it.t(it.messageKey, it.messageVars) %></p>
+
+  <script>window.__I18N__ = <%~ it.i18nJson %>;</script>
+  <script src="/js/lang-switch.js" defer></script>
 </body>
 </html>

@@ -678,22 +678,43 @@ definition to keep in sync.
 - **UI language switcher (English / Canadian French)**: distinct from a
   schema's `labelLanguages` (which languages the *item being created* gets
   a label/description in) and from a property's bilingual `labels` in
-  `properties.json` (DESIGN.md §4) — this is which language the form's
-  own fixed chrome (headings, button text, legends, error/result
-  messages) renders in. A `?lang=en`/`?lang=fr-ca` query param on any
-  form route is read by `resolveUiLang()`, persisted into
-  `req.session.uiLang` so it sticks across navigation without needing to
-  be repeated on every link, and defaults to English otherwise. Every
-  route passes the resolved language plus a bound `t(key, vars?)`
-  translator (`src/i18n/translations.ts`) into its template. The one
-  piece of *data* this also affects (not just chrome) is each property's
-  displayed label in the form: it shows `labels[lang] ?? labels.en` for
-  the active language — e.g. switching to `fr-ca` turns "performer
-  (P26)" into "interprète (P26)" — rather than always showing both
-  languages at once. A small `.lang-switch` nav (EN / FR links back to
-  the current page with the other `?lang=`) appears on every rendered
-  page. Schema-level `label`/`description` (e.g. "Song") are not
-  bilingual yet and are unaffected by this switch — see §13.
+  `properties.json` (§4) — this is which language the form's own fixed
+  chrome (headings, button text, legends, error/result messages) renders
+  in. The chosen language is **client-side state, stored in the browser's
+  `localStorage`** (`atlanticCommonsUiLang`), not a URL param or server
+  session — so switching never navigates/reloads, and the preference
+  isn't tied to one link.
+  - **Server-rendered initial guess**: every form route still renders
+    once in a language picked server-side, via `resolveAcceptLanguage()`
+    reading the request's `Accept-Language` header (defaulting to
+    English if absent/unparseable; any French tag maps to `fr-ca`, the
+    only French variant this project supports). This is what a client
+    with JS disabled, or a first-ever visit before anything is in
+    `localStorage`, actually sees — there is no other way to localize
+    the page for those cases, since the server cannot read
+    `localStorage`.
+  - **Client-side take-over**: `public/js/lang-switch.js` runs on every
+    page load. It reads `localStorage`; if a stored preference exists it
+    applies that language (re-rendering the page's text in place,
+    overriding the server's guess if they differ); if not, it detects
+    `navigator.language`/`navigator.languages`, applies the best-matching
+    supported language, and stores that as the preference for next time.
+    Clicking an EN/FR button in the `.lang-switch` nav calls the same
+    apply-and-store logic directly — no navigation.
+  - **How the swap works without a server round trip**: every page embeds
+    the full bilingual chrome dictionary as `window.__I18N__ = {...}`
+    (`ALL_STRINGS` from `src/i18n/translations.ts`, the same data `t()`
+    uses server-side). Every translatable chrome element carries
+    `data-i18n="<key>"` (and `data-i18n-vars='{"...": "..."}'` for the
+    handful with interpolated values, e.g. the page heading's `{schema}`
+    name); the script looks up `window.__I18N__[key][lang]` and sets that
+    element's `textContent`. Each property's own bilingual label (not
+    part of the static dictionary — it's per-schema data) is embedded the
+    same way via `data-label-en`/`data-label-fr-ca` attributes directly on
+    its legend span, so e.g. switching to `fr-ca` turns "performer (P26)"
+    into "interprète (P26)" exactly like the chrome does.
+  - Schema-level `label`/`description` (e.g. "Song") are not bilingual
+    yet and are unaffected by this switch — see §13.
 - On submit, a second progressive-enhancement script
   (`public/js/form-submit.js`) intercepts the form, serializes it into the
   same JSON shape `POST /api/items` expects (§8 — bracket-notation field
@@ -764,6 +785,8 @@ atlantic_commons_imports/
 │   │   ├── loadSchemas.ts
 │   │   ├── schemaTypes.ts
 │   │   └── schemas/*.json         item schema definitions
+│   ├── i18n/
+│   │   └── translations.ts        bilingual chrome strings + t()/ALL_STRINGS (§9)
 │   ├── datatypes/
 │   │   ├── types.ts
 │   │   ├── registry.ts
@@ -804,7 +827,8 @@ atlantic_commons_imports/
 │   ├── css/form.css
 │   └── js/
 │       ├── repeatable-field.js    repeat/remove a <template> value slot
-│       └── form-submit.js         serialize form -> POST /api/items via fetch
+│       ├── form-submit.js         serialize form -> POST /api/items via fetch
+│       └── lang-switch.js         apply/store the UI language from localStorage (§9)
 ├── test/
 ├── DESIGN.md
 ├── package.json

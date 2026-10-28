@@ -57,38 +57,50 @@ describe('web form routes', () => {
     expect(res.text).toContain('/items/new/song');
   });
 
-  it('defaults to English chrome text with no ?lang and no prior session', async () => {
+  it('defaults to English chrome text with no Accept-Language header', async () => {
     const { app } = buildTestApp();
     const res = await request(app).get('/items/new/song');
     expect(res.text).toContain('<html lang="en">');
+    // "Labels</legend>"/"performer</span>" can only come from the actual
+    // rendered text node, unlike a bare substring check — the full
+    // bilingual dictionary (both "Labels" and "Libellés", "performer" and
+    // "interprète") is always embedded in window.__I18N__ and the
+    // data-label-* attributes for client-side swapping, so a plain
+    // toContain/not.toContain on those words alone would be meaningless.
     expect(res.text).toContain('Labels</legend>');
-    expect(res.text).not.toContain('Libellés');
-    // Property label follows the active UI language (en here, falling back
-    // to labels.en), not the always-bilingual "performer / interprète" form
-    // from before this feature existed.
-    expect(res.text).toContain('performer');
-    expect(res.text).not.toContain('interprète');
+    expect(res.text).not.toContain('Libellés</legend>');
+    expect(res.text).toMatch(/data-label-fr-ca="interprète">performer<\/span>/);
   });
 
-  it('switches chrome text and property labels to Canadian French via ?lang=fr-ca', async () => {
+  it('picks the initial render language from the Accept-Language header', async () => {
     const { app } = buildTestApp();
-    const res = await request(app).get('/items/new/song?lang=fr-ca');
+    const res = await request(app).get('/items/new/song').set('Accept-Language', 'fr-CA,fr;q=0.9,en;q=0.8');
     expect(res.text).toContain('<html lang="fr-ca">');
     expect(res.text).toContain('Libellés</legend>');
+    expect(res.text).not.toContain('Labels</legend>');
     expect(res.text).toContain('Créer l&#39;élément');
-    expect(res.text).toContain('interprète');
-    expect(res.text).not.toContain('performer');
+    expect(res.text).toMatch(/data-label-fr-ca="interprète">interprète<\/span>/);
   });
 
-  it('persists the chosen UI language across requests via the session, without repeating ?lang', async () => {
+  it('ignores a ?lang query param now that the switch lives in localStorage, not the URL', async () => {
     const { app } = buildTestApp();
-    const agent = request.agent(app);
+    const res = await request(app).get('/items/new/song?lang=fr-ca');
+    expect(res.text).toContain('<html lang="en">');
+  });
 
-    await agent.get('/items/new/song?lang=fr-ca');
-    const res = await agent.get('/items/new/song');
-
-    expect(res.text).toContain('<html lang="fr-ca">');
-    expect(res.text).toContain('interprète');
+  it('embeds the bilingual dictionary and a button-based switcher for the client script', async () => {
+    const { app } = buildTestApp();
+    const res = await request(app).get('/items/new/song');
+    // The static chrome dictionary, for the client script to re-apply.
+    expect(res.text).toContain('window.__I18N__');
+    expect(res.text).toMatch(/"createItemButton":\s*{\s*"en":\s*"Create item"/);
+    expect(res.text).toContain('data-lang="en"');
+    expect(res.text).toContain('data-lang="fr-ca"');
+    expect(res.text).toContain('/js/lang-switch.js');
+    // Each property's own bilingual label is embedded separately, for the
+    // same client script to swap without needing a server round trip.
+    expect(res.text).toContain('data-label-en="performer"');
+    expect(res.text).toContain('data-label-fr-ca="interprète"');
   });
 
   it('renders the form for a known schema with a single input for max=1 properties', async () => {
@@ -127,7 +139,10 @@ describe('web form routes', () => {
     const { app } = buildTestApp(path.join(__dirname, 'fixtures', 'unimplemented-datatype'));
     const res = await request(app).get('/items/new/widget');
     expect(res.status).toBe(200);
-    expect(res.text).toContain('no dedicated parser registered yet');
+    // The full bilingual dictionary (including this string) is always
+    // embedded in window.__I18N__ for client-side swapping, so check for
+    // the actual rendered hint element, not just substring presence.
+    expect(res.text).toMatch(/<span data-i18n="noParserHint">/);
   });
 
   it('does not show the "no dedicated parser" hint for datatypes that do have one', async () => {
@@ -137,8 +152,10 @@ describe('web form routes', () => {
     // parsers now, so neither should trigger the fallback hint (regression
     // test: formInputType alone can't tell "real text input" apart from
     // "fell back to text", since external-id's real parser is also 'text').
+    // Same caveat as above: the hint string itself is always embedded in
+    // window.__I18N__, so assert on the rendered element's absence.
     expect(res.status).toBe(200);
-    expect(res.text).not.toContain('no dedicated parser registered yet');
+    expect(res.text).not.toMatch(/<span data-i18n="noParserHint">/);
   });
 
   it('404s for an unknown schema id', async () => {
