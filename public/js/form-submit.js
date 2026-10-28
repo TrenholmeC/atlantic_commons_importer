@@ -1,0 +1,148 @@
+// Progressive enhancement: when JS is available, intercept the item form's
+// submit, serialize it into the same JSON shape documented in DESIGN.md §8
+// ("Request payload shape" for POST /api/items — every property value is
+// always an array), and POST it directly to /api/items via fetch.
+//
+// Without this script, the <form> falls back to a plain POST to this app's
+// own /items/new/:schemaId route, which builds the identical JSON payload
+// server-side and forwards it to /api/items itself (see
+// src/routes/web/formRoutes.ts). Both paths produce the same payload shape.
+(function () {
+  'use strict';
+
+  var form = document.getElementById('item-form');
+  if (!form) return;
+
+  // Parses a bracket-notation form field name, e.g.:
+  //   "labels[en]"          -> { segments: ["labels", "en"], isArray: false }
+  //   "properties[P33][]"   -> { segments: ["properties", "P33"], isArray: true }
+  function parseKey(key) {
+    var match = key.match(/^([^[\]]+)((?:\[[^\]]*\])*)$/);
+    if (!match) return { segments: [key], isArray: false };
+    var segments = [match[1]];
+    var isArray = false;
+    var bracketRe = /\[([^\]]*)\]/g;
+    var bracketMatch;
+    while ((bracketMatch = bracketRe.exec(match[2]))) {
+      if (bracketMatch[1] === '') {
+        isArray = true;
+      } else {
+        segments.push(bracketMatch[1]);
+      }
+    }
+    return { segments: segments, isArray: isArray };
+  }
+
+  function setNested(root, segments, isArray, value) {
+    var node = root;
+    for (var i = 0; i < segments.length - 1; i++) {
+      var seg = segments[i];
+      if (typeof node[seg] !== 'object' || node[seg] === null) node[seg] = {};
+      node = node[seg];
+    }
+    var last = segments[segments.length - 1];
+    if (isArray) {
+      if (!Array.isArray(node[last])) node[last] = [];
+      node[last].push(value);
+    } else {
+      node[last] = value;
+    }
+  }
+
+  function formDataToObject(formData) {
+    var obj = {};
+    formData.forEach(function (value, key) {
+      if (key === '_csrf') return; // only needed for the no-JS fallback route
+      var parsed = parseKey(key);
+      setNested(obj, parsed.segments, parsed.isArray, typeof value === 'string' ? value : value.name);
+    });
+    return obj;
+  }
+
+  function normalizeValues(raw) {
+    if (raw === undefined || raw === null) return [];
+    var arr = Array.isArray(raw) ? raw : [raw];
+    return arr
+      .filter(function (v) {
+        return !(typeof v === 'string' && v.trim().length === 0);
+      })
+      .map(function (v) {
+        return typeof v === 'string' ? v.trim() : v;
+      });
+  }
+
+  function normalizeLangMap(raw) {
+    var out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    Object.keys(raw).forEach(function (lang) {
+      var v = raw[lang];
+      if (typeof v === 'string' && v.trim().length > 0) out[lang] = v.trim();
+    });
+    return out;
+  }
+
+  function buildPayload() {
+    var formData = new FormData(form);
+    var obj = formDataToObject(formData);
+    var payload = {
+      schema: form.getAttribute('data-schema-id'),
+      labels: normalizeLangMap(obj.labels),
+      descriptions: normalizeLangMap(obj.descriptions),
+      properties: {},
+    };
+    var rawProperties = obj.properties || {};
+    Object.keys(rawProperties).forEach(function (pid) {
+      payload.properties[pid] = normalizeValues(rawProperties[pid]);
+    });
+    return payload;
+  }
+
+  function showResult(ok, status, payload, body) {
+    var el = document.getElementById('js-result');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'js-result';
+      form.insertAdjacentElement('afterend', el);
+    }
+    el.innerHTML =
+      '<h2 class="' + (ok ? 'ok' : 'error') + '">' +
+      (ok ? 'Submitted' : 'Submission failed') +
+      ' (HTTP ' + status + ')</h2>' +
+      '<h3>Payload sent to /api/items</h3><pre></pre>' +
+      '<h3>Response</h3><pre></pre>';
+    var pres = el.querySelectorAll('pre');
+    pres[0].textContent = JSON.stringify(payload, null, 2);
+    pres[1].textContent = JSON.stringify(body, null, 2);
+  }
+
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var payload = buildPayload();
+
+    fetch('/api/items', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: JSON.stringify(payload),
+    })
+      .then(function (res) {
+        return res
+          .json()
+          .catch(function () {
+            return {};
+          })
+          .then(function (body) {
+            return { ok: res.ok, status: res.status, body: body };
+          });
+      })
+      .then(function (result) {
+        showResult(result.ok, result.status, payload, result.body);
+      })
+      .catch(function (err) {
+        showResult(false, 0, payload, { error: String(err && err.message ? err.message : err) });
+      });
+  });
+})();
