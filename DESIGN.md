@@ -131,27 +131,23 @@ extension could *generate* one from an EntitySchema (see §15).
   "properties": [
     {
       "pid": "P22",
-      "datatype": "time",
       "label": "date of birth",
       "cardinality": { "min": 0, "max": 1 },
       "precisionHint": "day"
     },
     {
       "pid": "P15",
-      "datatype": "wikibase-item",
       "label": "sex or gender",
       "cardinality": { "min": 0, "max": 1 },
       "allowedValues": { "instanceOf": ["Q30"] }  // soft hint for autocomplete filtering
     },
     {
       "pid": "P40",
-      "datatype": "external-id",
       "label": "ORCID iD",
       "cardinality": { "min": 0, "max": 1 }
     },
     {
       "pid": "P18",
-      "datatype": "wikibase-item",
       "label": "employer",
       "cardinality": { "min": 0, "max": null },  // repeatable
       "allowInlineCreation": true,
@@ -160,6 +156,43 @@ extension could *generate* one from an EntitySchema (see §15).
   ]
 }
 ```
+
+Note what's *not* here: a `datatype` per property. A property's Wikibase
+datatype is a fact about the property itself (fixed once, on-wiki), not
+about any one schema that happens to use it — repeating it on every
+schema's property entry just invited drift between schemas that share a
+property. Instead, each schema directory carries one sibling
+`properties.json` mapping every PID used by any schema in that directory
+to its datatype, loaded once by `loadSchemas()`:
+
+```jsonc
+// schemas/properties.json
+{
+  "P22": "time",
+  "P15": "wikibase-item",
+  "P40": "external-id",
+  "P18": "wikibase-item"
+}
+```
+
+`loadSchemas()` reads this file first, then enriches every property entry
+it parses out of the directory's schema files with the matching
+`datatype` before validating/returning the schema — so every downstream
+consumer (the resolver, the datatype parser registry, the web form) still
+sees a `PropertySpec` with `datatype` present, exactly as before; only the
+*on-disk authoring format* changed. A schema referencing a PID with no
+entry in `properties.json` fails to load with a clear error naming the
+offending PID, schema, and file. (In this project there is currently one
+bundled schema directory, so in practice this is one global properties
+file for the whole running app — "one per directory" is just what keeps
+test fixtures, which use their own small schema directories, isolated
+from the real one.)
+
+This `properties.json` datatype is still a local, possibly stale claim —
+the resolver separately double-checks it against live property metadata
+at resolve time (via `WikibaseApiClient.getPropertyMetadata`) and rejects
+the request if the two disagree, since properties can be retyped on-wiki
+after a schema (or `properties.json`) was written.
 
 The top-level `instanceOf` array is all a schema author needs to get an
 "instance of" statement on every item created from this schema — the
@@ -174,8 +207,7 @@ Key fields per property entry:
 
 | Field | Purpose |
 |---|---|
-| `pid` | The Wikibase property ID. |
-| `datatype` | Must match the property's real datatype on-wiki; the server double-checks this against live property metadata at resolve time and rejects mismatches (schemas drift as properties change). |
+| `pid` | The Wikibase property ID. Its `datatype` is looked up from the directory's `properties.json`, not declared here (see above). |
 | `cardinality.min`/`max` | Drives both form validation (required / "add another") and API validation. `max: null` = unbounded. |
 | `allowInlineCreation` + `inlineSchema` | Only meaningful for `wikibase-item` properties. Permits the value to be an inline object instead of a QID reference, validated against the named schema. |
 | `allowedValues` | Optional soft constraint used for autocomplete suggestions (e.g. restrict `wbsearchentities` results to instances of a class); not strictly enforced unless `strict: true` is set. |

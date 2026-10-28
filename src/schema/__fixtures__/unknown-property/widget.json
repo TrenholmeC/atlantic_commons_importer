@@ -1,0 +1,13 @@
+{
+  "id": "widget",
+  "label": "Widget",
+  "description": "References a property with no entry in properties.json.",
+  "labelLanguages": ["en"],
+  "properties": [
+    {
+      "pid": "P99",
+      "label": "mystery",
+      "cardinality": { "min": 0, "max": 1 }
+    }
+  ]
+}

@@ -21,6 +21,21 @@ describe('loadSchemas', () => {
       /Duplicate schema id "dup"/,
     );
   });
+
+  it('enriches each property with its datatype from the directory\'s properties.json', () => {
+    const schemas = loadSchemas(path.join(__dirname, 'schemas'));
+    const song = schemas.get('song');
+    const byPid = new Map(song?.properties.map((prop) => [prop.pid, prop.datatype]));
+    expect(byPid.get('P33')).toBe('wikibase-item');
+    expect(byPid.get('P26')).toBe('wikibase-item');
+    expect(byPid.get('P35')).toBe('external-id');
+  });
+
+  it('throws a clear error when a schema references a property missing from properties.json', () => {
+    expect(() => loadSchemas(path.join(__dirname, '__fixtures__', 'unknown-property'))).toThrow(
+      /Unknown property "P99".*properties\.json/,
+    );
+  });
 });
 
 describe('SchemaRegistry', () => {
