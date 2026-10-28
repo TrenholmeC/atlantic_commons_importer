@@ -616,8 +616,8 @@ definition to keep in sync.
   registered datatype parser's `formInputType` (text / select+autocomplete /
   date / number / lat-lon pair / file-upload-or-URL / nested item-picker).
   **If no parser is registered yet for a property's datatype** (e.g.
-  `wikibase-item`, `external-id` as of this writing — those are separate,
-  concurrently-developed modules), the renderer falls back to a plain text
+  `time`, `quantity`, `monolingualtext` as of this writing — separate,
+  independently-landing modules), the renderer falls back to a plain text
   input rather than erroring, so the form stays usable while other
   datatype modules land independently.
 - **Multi-value support, driven by `cardinality`**: every property's

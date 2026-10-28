@@ -31,6 +31,10 @@ export const propertySpecSchema = z.object({
   allowedValues: z.object({ instanceOf: z.array(z.string()) }).optional(),
   allowInlineCreation: z.boolean().optional(),
   inlineSchema: z.string().optional(),
+  /** Fallback regexes (each with one capture group) for extracting an external-id
+   *  from a pasted URL when the property's on-wiki formatter URL doesn't match
+   *  or is stale. See DESIGN.md §5.2. */
+  urlPatterns: z.array(z.string()).optional(),
 });
 
 export const itemSchemaSchema = z.object({
