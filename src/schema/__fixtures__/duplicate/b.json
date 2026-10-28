@@ -1,0 +1,7 @@
+{
+  "id": "dup",
+  "label": "Dup B",
+  "description": "Second definition of a duplicated schema id.",
+  "labelLanguages": ["en"],
+  "properties": []
+}

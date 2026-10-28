@@ -1,0 +1,23 @@
+{
+  "id": "organization",
+  "label": "Organization",
+  "description": "An organization such as a company, university, or research institute.",
+  "labelLanguages": ["en", "fr"],
+  "instanceOf": ["Q61"],
+  "properties": [
+    {
+      "pid": "P10",
+      "datatype": "wikibase-item",
+      "label": "instance of",
+      "cardinality": { "min": 1, "max": null },
+      "default": ["Q61"],
+      "hidden": true
+    },
+    {
+      "pid": "P23",
+      "datatype": "wikibase-item",
+      "label": "country",
+      "cardinality": { "min": 0, "max": 1 }
+    }
+  ]
+}

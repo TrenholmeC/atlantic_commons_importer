@@ -1,0 +1,31 @@
+import express, { type Express } from 'express';
+import session from 'express-session';
+import { config } from './config';
+import { createApiRouter } from './routes/api';
+
+export function createApp(): Express {
+  const app = express();
+
+  app.use(express.json());
+  app.use(express.urlencoded({ extended: true }));
+  app.use(
+    session({
+      secret: config.sessionSecret,
+      resave: false,
+      saveUninitialized: false,
+      cookie: {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+      },
+    }),
+  );
+
+  app.get('/healthz', (_req, res) => {
+    res.json({ status: 'ok' });
+  });
+
+  app.use('/api', createApiRouter());
+
+  return app;
+}
