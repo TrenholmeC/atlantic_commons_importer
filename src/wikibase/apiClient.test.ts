@@ -20,6 +20,7 @@ describe('WikibaseApiClient.getPropertyMetadata', () => {
         entities: {
           P40: {
             labels: { en: { value: 'ORCID iD' } },
+            datatype: 'external-id',
             claims: {
               P100: [{ mainsnak: { datavalue: { value: 'https://orcid.org/$1' } } }],
               P101: [{ mainsnak: { datavalue: { value: '^\\d{4}-\\d{4}-\\d{4}-\\d{3}[\\dX]$' } } }],
@@ -39,6 +40,7 @@ describe('WikibaseApiClient.getPropertyMetadata', () => {
     const meta = await client.getPropertyMetadata('P40');
     expect(meta.pid).toBe('P40');
     expect(meta.label).toBe('ORCID iD');
+    expect(meta.datatype).toBe('external-id');
 
     const [calledUrl] = fetchImpl.mock.calls[0];
     const url = new URL(String(calledUrl));

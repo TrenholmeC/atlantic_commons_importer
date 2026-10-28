@@ -4,6 +4,8 @@ import type { WikibaseAuthenticator } from './authenticator';
 export interface PropertyMetadata {
   pid: string;
   label?: string;
+  /** The property's real Wikibase datatype (e.g. "wikibase-item"), straight off the entity. */
+  datatype?: string;
   formatterUrl?: string;
   formatRegex?: string;
 }
@@ -105,9 +107,11 @@ export class WikibaseApiClient {
     }
 
     const label = (entity as { labels?: Record<string, { value?: string }> }).labels?.en?.value;
+    const datatype = (entity as { datatype?: string }).datatype;
     const metadata: PropertyMetadata = {
       pid,
       label,
+      datatype,
       formatterUrl: extractStatementValue(entity, config.wikibasePids.formatterUrl),
       formatRegex: extractStatementValue(entity, config.wikibasePids.formatRegex),
     };
