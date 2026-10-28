@@ -60,6 +60,21 @@ label {
   margin-bottom: 0.5rem;
 }
 
+.lang-field {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.lang-code {
+  flex: 0 0 4ch;
+  color: #555;
+}
+
+.lang-field input {
+  flex: 1;
+}
+
 .add-value-btn,
 .remove-value-btn {
   cursor: pointer;

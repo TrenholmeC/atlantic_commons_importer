@@ -21,8 +21,8 @@
     <fieldset>
       <legend><%= it.t('labelsLegend') %></legend>
       <% it.schema.labelLanguages.forEach(function(lang){ %>
-      <label>
-        <%= lang %>
+      <label class="lang-field">
+        <span class="lang-code"><%= lang %></span>
         <input type="text" name="labels[<%= lang %>]" <% if (lang === it.schema.labelLanguages[0]) { %>required<% } %> />
       </label>
       <% }); %>
@@ -31,8 +31,8 @@
     <fieldset>
       <legend><%= it.t('descriptionsLegend') %></legend>
       <% it.schema.labelLanguages.forEach(function(lang){ %>
-      <label>
-        <%= lang %>
+      <label class="lang-field">
+        <span class="lang-code"><%= lang %></span>
         <input type="text" name="descriptions[<%= lang %>]" />
       </label>
       <% }); %>
