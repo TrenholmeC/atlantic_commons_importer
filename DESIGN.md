@@ -127,16 +127,8 @@ extension could *generate* one from an EntitySchema (see §15).
   "label": "Person",
   "description": "A human being, with basic biographical statements.",
   "labelLanguages": ["en", "fr"],     // which label/description languages the form exposes
-  "instanceOf": ["Q10"],              // auto-added P10 statement(s); optional convenience
+  "instanceOf": ["Q10"],              // auto-added "instance of" statement(s); see below
   "properties": [
-    {
-      "pid": "P10",
-      "datatype": "wikibase-item",
-      "label": "instance of",
-      "cardinality": { "min": 1, "max": null },
-      "default": ["Q10"],
-      "hidden": true                 // pre-filled, not shown on the form
-    },
     {
       "pid": "P22",
       "datatype": "time",
@@ -169,6 +161,15 @@ extension could *generate* one from an EntitySchema (see §15).
 }
 ```
 
+The top-level `instanceOf` array is all a schema author needs to get an
+"instance of" statement on every item created from this schema — the
+resolver adds one such statement per listed QID automatically. It is
+**not** declared as an entry in `properties`, and schemas should not add
+one: which PID "instance of" maps to on atlanticcommons.ca is a
+per-install setting (configured once, like the formatter-URL/format-regex
+PIDs in §5.2 — see `config.wikibasePids`), not something every schema
+author should have to know or repeat.
+
 Key fields per property entry:
 
 | Field | Purpose |
@@ -178,7 +179,7 @@ Key fields per property entry:
 | `cardinality.min`/`max` | Drives both form validation (required / "add another") and API validation. `max: null` = unbounded. |
 | `allowInlineCreation` + `inlineSchema` | Only meaningful for `wikibase-item` properties. Permits the value to be an inline object instead of a QID reference, validated against the named schema. |
 | `allowedValues` | Optional soft constraint used for autocomplete suggestions (e.g. restrict `wbsearchentities` results to instances of a class); not strictly enforced unless `strict: true` is set. |
-| `default` / `hidden` | Pre-filled values not exposed as form inputs (e.g. a fixed `P10`). |
+| `default` / `hidden` | Pre-filled values not exposed as form inputs, for cases other than "instance of" (which is handled by the top-level `instanceOf` field instead, see above). |
 
 A top-level `GET /api/schemas` lists available schemas; `GET
 /api/schemas/:id` returns one, for clients that want to build their own UI
@@ -343,12 +344,16 @@ Input shapes accepted for a `wikibase-item`-typed field:
     "schema": "organization",      // must match property's inlineSchema, or be omitted to use the default
     "labels": { "en": "Bedford Institute of Oceanography" },
     "properties": {
-      "P10": ["Q60"],
       "P23": ["Q50"]
     }
   }
 }
 ```
+
+The new item's "instance of" statement comes from the `organization`
+schema's own top-level `instanceOf`, the same as if it had been created
+directly via `POST /api/items` with `"schema": "organization"` — inline
+creation doesn't get a separate code path for that.
 
 The parser itself only *validates shape* (is this a QID string, a `{id}`,
 a `{label}`, or a `{create}` object, and — for `{create}` — does the
@@ -377,7 +382,11 @@ turns a validated submission tree into actual Wikibase edits.
 1. **Validate shape** top-down: for the root schema and payload, run every
    property's datatype parser, recursing into `{create: {...}}` nodes by
    validating them against their own schema (producing a tree, not yet
-   created).
+   created). For every node (root or inline), also synthesize an
+   "instance of" statement from that node's schema's top-level
+   `instanceOf` array, using the formatter-style PID configured in
+   `config.wikibasePids.instanceOf` — this happens unconditionally and is
+   never read from the submitted payload's `properties`.
 2. **Flatten to a dependency graph**: every `{create}` node becomes a
    pending node; a node's dependencies are its own nested `{create}`
    children. (Item schemas for everyday entities are shallow — people,
@@ -505,7 +514,7 @@ schema listing, which is read-only metadata.
     "P40": ["https://orcid.org/0000-0001-2345-6789"],
     "P18": [
       { "id": "Q100" },
-      { "create": { "schema": "organization", "labels": { "en": "Fundy Research Co." }, "properties": { "P10": ["Q61"] } } }
+      { "create": { "schema": "organization", "labels": { "en": "Fundy Research Co." } } }
     ]
   }
 }

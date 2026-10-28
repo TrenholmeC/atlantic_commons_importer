@@ -10,6 +10,7 @@ export const config = {
     redirectUri: process.env.OAUTH_REDIRECT_URI ?? 'http://localhost:3000/auth/callback',
   },
   wikibasePids: {
+    instanceOf: process.env.WIKIBASE_INSTANCE_OF_PID ?? '',
     formatterUrl: process.env.WIKIBASE_FORMATTER_URL_PID ?? '',
     formatRegex: process.env.WIKIBASE_FORMAT_REGEX_PID ?? '',
   },

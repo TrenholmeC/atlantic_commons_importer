@@ -14,18 +14,13 @@ describe('app integration', () => {
   it('lists schemas loaded from the schema registry', async () => {
     const res = await request(app).get('/api/schemas');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ id: 'person' }),
-        expect.objectContaining({ id: 'organization' }),
-      ]),
-    );
+    expect(res.body).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'song' })]));
   });
 
   it('returns a full schema document by id', async () => {
-    const res = await request(app).get('/api/schemas/person');
+    const res = await request(app).get('/api/schemas/song');
     expect(res.status).toBe(200);
-    expect(res.body.properties).toEqual(expect.arrayContaining([expect.objectContaining({ pid: 'P40' })]));
+    expect(res.body.properties).toEqual(expect.arrayContaining([expect.objectContaining({ pid: 'P35' })]));
   });
 
   it('returns 404 for an unknown schema id', async () => {
