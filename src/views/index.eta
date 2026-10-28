@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Atlantic Commons Item Importer</title>
+  <link rel="stylesheet" href="/css/form.css" />
+</head>
+<body>
+  <h1>Atlantic Commons Item Importer</h1>
+  <p>Choose an item schema to create a new item on atlanticcommons.ca:</p>
+  <ul class="schema-list">
+    <% it.schemas.forEach(function(schema){ %>
+    <li>
+      <a href="/items/new/<%= schema.id %>"><strong><%= schema.label %></strong></a>
+      — <span class="hint"><%= schema.description %></span>
+    </li>
+    <% }); %>
+  </ul>
+</body>
+</html>

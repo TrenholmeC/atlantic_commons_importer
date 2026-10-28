@@ -6,14 +6,16 @@
   "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "tsc -p tsconfig.json && npm run build:copy-schemas",
+    "build": "tsc -p tsconfig.json && npm run build:copy-schemas && npm run build:copy-views",
     "build:copy-schemas": "mkdir -p dist/schema/schemas && cp src/schema/schemas/*.json dist/schema/schemas/",
+    "build:copy-views": "mkdir -p dist/views && cp src/views/*.eta dist/views/",
     "start": "node dist/server.js",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
     "dotenv": "^16.4.5",
+    "eta": "^4.6.0",
     "express": "^4.19.2",
     "express-session": "^1.18.1",
     "zod": "^3.23.8"

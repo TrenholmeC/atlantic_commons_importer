@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Error — Atlantic Commons Item Importer</title>
+  <link rel="stylesheet" href="/css/form.css" />
+</head>
+<body>
+  <p><a href="/">&larr; All schemas</a></p>
+  <h1 class="error">Error</h1>
+  <p><%= it.message %></p>
+</body>
+</html>

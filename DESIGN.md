@@ -541,35 +541,73 @@ Wikibase's own statement-group model.
 
 ## 9. Web form
 
-The form is **server-rendered** (templating via `eta` or `ejs`) directly
+The form is **server-rendered** (templating via `eta`) directly
 from the same schema JSON consumed by the API — there is no separate form
 definition to keep in sync.
 
+### Routes (`src/routes/web/formRoutes.ts`)
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/` | Lists registered schemas (id, label, description) with a link to each one's form. |
+| `GET` | `/items/new/:schemaId` | Renders the create-item form for one schema. `404`s for an unknown schema id. |
+| `POST` | `/items/new/:schemaId` | No-JS fallback (see below): builds the `POST /api/items` payload server-side from the form-encoded body and forwards it, via this same app's own base URL, to `POST /api/items`, then renders the result (or relays a validation-error response) as HTML. |
+
+`createFormRouter(registry: SchemaRegistry): Router` is mounted at `/` in
+`src/app.ts`, alongside `express.static` serving `public/`.
+
 - For each schema property, the renderer picks a form control from the
-  parser's `formInputType` (text / select+autocomplete / date / number /
-  lat-lon pair / file-upload-or-URL / nested item-picker).
-- **Multi-value support**: every property field is wrapped in a repeating
-  group with an "+ Add another value" button. This is implemented with a
-  small vanilla-JS progressive-enhancement script (`public/js/repeatable-field.ts`
-  compiled to plain JS) that clones a `<template>` block; with JS
-  disabled, the form still renders one empty extra slot per property so
-  basic single/double-value entry still works without client scripting.
-- **Item-reference fields** (`wikibase-item`) render as an autocomplete
-  box (hitting `/api/search-items`) with a toggle to switch to "create
-  new" mode, which expands an inline mini-form generated from the
-  referenced `inlineSchema` — recursively, to whatever depth the schema
-  nests (in practice 1–2 levels for the planned schemas).
-- On submit, client-side JS serializes the whole form into the same JSON
-  shape `POST /api/items` expects and calls it via `fetch`, so the exact
-  same validation/resolution/preview code runs regardless of entry point.
-  (A no-JS fallback posts standard form-encoded data to the same route,
-  server-parsed into the equivalent JSON structure.)
-- A **preview step** (calling `/api/items/preview`) is shown before the
-  final "Create" button, listing every item that will be created
-  (including inline ones) so users aren't surprised by cascade creation.
-- CSRF protection via a per-session token embedded in the form and
-  checked on POST (double-submit cookie pattern, since sessions are
-  already cookie-based).
+  registered datatype parser's `formInputType` (text / select+autocomplete /
+  date / number / lat-lon pair / file-upload-or-URL / nested item-picker).
+  **If no parser is registered yet for a property's datatype** (e.g.
+  `wikibase-item`, `external-id` as of this writing — those are separate,
+  concurrently-developed modules), the renderer falls back to a plain text
+  input rather than erroring, so the form stays usable while other
+  datatype modules land independently.
+- **Multi-value support, driven by `cardinality`**: every property's
+  value is always submitted/posted as an array (matching §8's payload
+  shape), but the *input widget* depends on `cardinality.max`:
+  - `cardinality.max === 1` → a single input, no repeat controls.
+  - `cardinality.max === null` or `> 1` → a repeating group: the server
+    renders `Math.min(max(cardinality.min, 2), cardinality.max ?? ∞)`
+    empty slots up front (so the no-JS fallback already has room for a
+    couple of values), plus a `<template>` block and a "+ Add another
+    value" button. A small vanilla-JS progressive-enhancement script
+    (`public/js/repeatable-field.js`) clones the `<template>` on click to
+    add more slots, and lets a slot be removed again. With JS disabled,
+    the pre-rendered slots still work via a plain form POST; there's just
+    no way to add a third/fourth value without reloading with more
+    pre-rendered slots.
+- **Item-reference fields** (`wikibase-item`) will render as an
+  autocomplete box (hitting `/api/search-items`) with a toggle to switch
+  to "create new" mode, once the `wikibase-item` datatype parser exists;
+  until then they render as the plain-text fallback above (e.g. type a
+  bare QID like `Q100`).
+- On submit, a second progressive-enhancement script
+  (`public/js/form-submit.js`) intercepts the form, serializes it into the
+  same JSON shape `POST /api/items` expects (§8 — bracket-notation field
+  names like `properties[P33][]` and `labels[en]` are parsed back into a
+  nested object, arrays are trimmed of empty slots), and calls
+  `POST /api/items` directly via `fetch`. **Without JS**, the form instead
+  does a plain POST to this module's own `POST /items/new/:schemaId`,
+  which builds the identical JSON object server-side and forwards it (via
+  Node's native `fetch`) to this same app's `POST /api/items` — it does
+  not reimplement that route's logic.
+- A **preview step** (calling `/api/items/preview`) is planned but not yet
+  wired into the form; see §12/§15. Today the form goes straight to
+  create.
+- **CSRF protection**: a random token is stored in the existing
+  session (`req.session.csrfToken` — sessions are already cookie-backed
+  per §7/§11) the first time a form is rendered, embedded as a hidden
+  `_csrf` field, and compared against the session's copy on
+  `POST /items/new/:schemaId`; a missing/mismatched token is rejected with
+  `403` before anything is forwarded to `/api/items`. This is the
+  practical form of "double-submit cookie" available here: rather than a
+  second, independent cookie, the existing session cookie *is* the
+  server-held half of the pair, and the form field is the submitted half.
+
+See `docs/web-form.md` for implementation detail (field-naming
+convention, payload-building function, test strategy).
 
 ---
 
@@ -579,6 +617,13 @@ definition to keep in sync.
 - **Framework**: Express.
 - **Templating**: `eta` (lightweight, TS-friendly) for the server-rendered
   form.
+- **Browser-side progressive enhancement**: hand-authored plain
+  JavaScript under `public/js/` (not compiled from TypeScript) — the
+  project has no browser bundler/build step, `tsc`'s `rootDir`/`outDir`
+  only cover `src/`, and the scripts involved are small enough (clone a
+  `<template>`; serialize a `<form>` to JSON and `fetch` it) that
+  hand-written ES5-ish JS is simpler than introducing a bundler just for
+  two files. Revisit if `public/js/` grows enough to want real typechecking.
 - **OAuth**: a small internal client against MediaWiki's OAuth 2.0 REST
   endpoints (no heavy framework dependency needed — just `fetch` + token
   storage), falling back to `oauth-1.0a` if the wiki is on legacy OAuth.
@@ -636,10 +681,15 @@ atlantic_commons_imports/
 │   │   │   └── formRoutes.ts
 │   │   └── auth.ts
 │   └── views/
+│       ├── index.eta
 │       ├── form.eta
-│       └── preview.eta
+│       ├── result.eta
+│       └── error.eta
 ├── public/
-│   └── js/repeatable-field.ts
+│   ├── css/form.css
+│   └── js/
+│       ├── repeatable-field.js    repeat/remove a <template> value slot
+│       └── form-submit.js         serialize form -> POST /api/items via fetch
 ├── test/
 ├── DESIGN.md
 ├── package.json

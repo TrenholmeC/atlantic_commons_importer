@@ -1,7 +1,10 @@
+import path from 'node:path';
 import express, { type Express } from 'express';
 import session from 'express-session';
 import { config } from './config';
 import { createApiRouter } from './routes/api';
+import { createFormRouter } from './routes/web/formRoutes';
+import { SchemaRegistry } from './schema/loadSchemas';
 
 export function createApp(): Express {
   const app = express();
@@ -26,6 +29,9 @@ export function createApp(): Express {
   });
 
   app.use('/api', createApiRouter());
+
+  app.use(express.static(path.join(__dirname, '../public')));
+  app.use('/', createFormRouter(new SchemaRegistry()));
 
   return app;
 }

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Submission result — Atlantic Commons Item Importer</title>
+  <link rel="stylesheet" href="/css/form.css" />
+</head>
+<body>
+  <p><a href="/">&larr; All schemas</a></p>
+  <h1 class="<%= it.ok ? 'ok' : 'error' %>">
+    <%= it.ok ? 'Submitted' : 'Submission failed' %> (HTTP <%= it.status %>)
+  </h1>
+
+  <h2>Payload sent to /api/items</h2>
+  <pre><%= it.payload %></pre>
+
+  <h2>Response from /api/items</h2>
+  <pre><%= it.body %></pre>
+</body>
+</html>

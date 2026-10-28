@@ -1,0 +1,164 @@
+import express from 'express';
+import session from 'express-session';
+import request from 'supertest';
+import { describe, expect, it } from 'vitest';
+import { createFormRouter } from '../src/routes/web/formRoutes';
+import { SchemaRegistry } from '../src/schema/loadSchemas';
+
+/**
+ * Integration tests for the schema-driven web form (DESIGN.md §9).
+ *
+ * These build a small standalone Express app (session + the form router)
+ * rather than using `createApp()` from src/app.ts, because `POST
+ * /api/items` is being built concurrently in a separate worktree/branch
+ * and does not exist in this one yet. Per the task brief, we mount a tiny
+ * fake `/api/items` handler here, in the test only, purely to capture
+ * what the form's no-JS fallback POSTs and assert on its shape — this is
+ * not a reimplementation of the real route.
+ */
+function buildTestApp() {
+  const registry = new SchemaRegistry();
+  const app = express();
+  app.use(express.json());
+  app.use(express.urlencoded({ extended: true }));
+  app.use(
+    session({
+      secret: 'test-secret',
+      resave: false,
+      saveUninitialized: false,
+      cookie: { httpOnly: true },
+    }),
+  );
+
+  let capturedPayload: unknown;
+  app.post('/api/items', (req, res) => {
+    capturedPayload = req.body;
+    res.status(201).json({ created: [{ qid: 'Q999', labels: req.body.labels }], root: 'Q999' });
+  });
+
+  app.use('/', createFormRouter(registry));
+
+  return { app, getCapturedPayload: () => capturedPayload };
+}
+
+function extractCsrfToken(html: string): string {
+  const match = html.match(/name="_csrf" value="([0-9a-f]+)"/);
+  if (!match) throw new Error('Could not find CSRF token in rendered form.');
+  return match[1];
+}
+
+describe('web form routes', () => {
+  it('lists registered schemas on GET /', async () => {
+    const { app } = buildTestApp();
+    const res = await request(app).get('/');
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('Song');
+    expect(res.text).toContain('/items/new/song');
+  });
+
+  it('renders the form for a known schema with a single input for max=1 properties', async () => {
+    const { app } = buildTestApp();
+    const res = await request(app).get('/items/new/song');
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('name="_csrf"');
+    expect(res.text).toContain('P33');
+    expect(res.text).toContain('P26');
+    expect(res.text).toContain('P35');
+    // P33/P26 have cardinality.max === 1: no repeat-group/template for them.
+    expect(res.text).not.toMatch(/repeat-group" data-pid="P33"/);
+    expect(res.text).not.toMatch(/repeat-group" data-pid="P26"/);
+  });
+
+  it('renders a repeating group (template + add button) for a max=null property', async () => {
+    const { app } = buildTestApp();
+    const res = await request(app).get('/items/new/song');
+    expect(res.text).toMatch(/repeat-group" data-pid="P35"/);
+    expect(res.text).toMatch(/<template data-pid="P35">/);
+    expect(res.text).toMatch(/add-value-btn" data-pid="P35"/);
+  });
+
+  it('falls back to a plain text input for datatypes with no registered parser', async () => {
+    const { app } = buildTestApp();
+    const res = await request(app).get('/items/new/song');
+    // P33/P26 are wikibase-item, which has no parser yet; P35 is
+    // external-id, also no parser yet. Both should render as a text input,
+    // not throw.
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('no dedicated parser registered yet');
+  });
+
+  it('404s for an unknown schema id', async () => {
+    const { app } = buildTestApp();
+    const res = await request(app).get('/items/new/does-not-exist');
+    expect(res.status).toBe(404);
+  });
+
+  it('rejects a POST with a missing or invalid CSRF token', async () => {
+    const { app } = buildTestApp();
+    const agent = request.agent(app);
+    await agent.get('/items/new/song'); // establish a session
+    const res = await agent
+      .post('/items/new/song')
+      .type('form')
+      .send({ 'labels[en]': 'Example Song', 'properties[P33][]': 'Q100', 'properties[P26][]': 'Q200' });
+    expect(res.status).toBe(403);
+  });
+
+  it('builds the documented JSON payload shape and forwards it to /api/items on a no-JS POST', async () => {
+    const { app, getCapturedPayload } = buildTestApp();
+    const agent = request.agent(app);
+
+    const getRes = await agent.get('/items/new/song');
+    const csrfToken = extractCsrfToken(getRes.text);
+
+    const postRes = await agent.post('/items/new/song').type('form').send({
+      _csrf: csrfToken,
+      'labels[en]': 'Example Song',
+      'labels[fr]': 'Chanson Exemple',
+      'descriptions[en]': 'a song',
+      'properties[P33][]': 'Q100',
+      'properties[P26][]': 'Q200',
+      'properties[P35][]': ['abc123', ''],
+    });
+
+    expect(postRes.status).toBe(201);
+    expect(getCapturedPayload()).toEqual({
+      schema: 'song',
+      labels: { en: 'Example Song', fr: 'Chanson Exemple' },
+      descriptions: { en: 'a song' },
+      properties: {
+        P33: ['Q100'],
+        P26: ['Q200'],
+        P35: ['abc123'],
+      },
+    });
+  });
+
+  it('renders a 502-flavored result page if /api/items is unreachable rather than crashing', async () => {
+    // A separate app with no /api/items handler mounted at all, simulating
+    // the other module's route not existing yet in this worktree.
+    const registry = new SchemaRegistry();
+    const app = express();
+    app.use(express.json());
+    app.use(express.urlencoded({ extended: true }));
+    app.use(session({ secret: 'test-secret', resave: false, saveUninitialized: false }));
+    app.use('/', createFormRouter(registry));
+
+    const agent = request.agent(app);
+    const getRes = await agent.get('/items/new/song');
+    const csrfToken = extractCsrfToken(getRes.text);
+
+    const postRes = await agent.post('/items/new/song').type('form').send({
+      _csrf: csrfToken,
+      'labels[en]': 'Example Song',
+      'properties[P33][]': 'Q100',
+      'properties[P26][]': 'Q200',
+    });
+
+    // /api/items doesn't exist on this app -> underlying fetch gets a 404,
+    // which the form router relays faithfully (not a crash, not a 5xx it
+    // invented itself).
+    expect(postRes.status).toBe(404);
+    expect(postRes.text).toContain('Submission failed');
+  });
+});

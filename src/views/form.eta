@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Create <%= it.schema.label %> — Atlantic Commons Item Importer</title>
+  <link rel="stylesheet" href="/css/form.css" />
+</head>
+<body>
+  <p><a href="/">&larr; All schemas</a></p>
+  <h1>Create a new "<%= it.schema.label %>" item</h1>
+  <p class="hint"><%= it.schema.description %></p>
+
+  <form id="item-form" method="post" action="/items/new/<%= it.schema.id %>" data-schema-id="<%= it.schema.id %>">
+    <input type="hidden" name="_csrf" value="<%= it.csrfToken %>" />
+
+    <fieldset>
+      <legend>Labels</legend>
+      <% it.schema.labelLanguages.forEach(function(lang){ %>
+      <label>
+        <%= lang %>
+        <input type="text" name="labels[<%= lang %>]" <% if (lang === it.schema.labelLanguages[0]) { %>required<% } %> />
+      </label>
+      <% }); %>
+    </fieldset>
+
+    <fieldset>
+      <legend>Descriptions</legend>
+      <% it.schema.labelLanguages.forEach(function(lang){ %>
+      <label>
+        <%= lang %>
+        <input type="text" name="descriptions[<%= lang %>]" />
+      </label>
+      <% }); %>
+    </fieldset>
+
+    <% it.fields.forEach(function(field){ %>
+    <fieldset data-pid="<%= field.pid %>" data-repeatable="<%= field.repeatable ? '1' : '0' %>">
+      <legend><%= field.label %> (<%= field.pid %>)<% if (field.cardinality.min > 0) { %> *<% } %></legend>
+
+      <% if (!field.repeatable) { %>
+        <div class="value-row">
+          <input
+            type="<%= field.formInputType === 'number' ? 'number' : (field.formInputType === 'date' ? 'date' : 'text') %>"
+            name="properties[<%= field.pid %>][]"
+            <% if (field.cardinality.min > 0) { %>required<% } %>
+          />
+        </div>
+      <% } else { %>
+        <div class="repeat-group" data-pid="<%= field.pid %>">
+          <% for (let i = 0; i < field.initialSlots; i++) { %>
+          <div class="value-row">
+            <input type="text" name="properties[<%= field.pid %>][]" <% if (i === 0 && field.cardinality.min > 0) { %>required<% } %> />
+          </div>
+          <% } %>
+        </div>
+        <template data-pid="<%= field.pid %>">
+          <div class="value-row">
+            <input type="text" name="properties[<%= field.pid %>][]" />
+            <button type="button" class="remove-value-btn">Remove</button>
+          </div>
+        </template>
+        <button type="button" class="add-value-btn" data-pid="<%= field.pid %>">+ Add another value</button>
+      <% } %>
+
+      <div class="hint">
+        datatype: <%= field.datatype %>
+        <% if (field.formInputType === 'text' && field.datatype !== 'string' && field.datatype !== 'url') { %>
+          — no dedicated parser registered yet for this datatype; accepting plain text
+          (e.g. a QID such as "Q100" for a wikibase-item reference).
+        <% } %>
+      </div>
+    </fieldset>
+    <% }); %>
+
+    <button type="submit">Create item</button>
+  </form>
+
+  <script src="/js/repeatable-field.js" defer></script>
+  <script src="/js/form-submit.js" defer></script>
+</body>
+</html>
