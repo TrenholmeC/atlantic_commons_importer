@@ -437,6 +437,22 @@ Institute of Oceanography' and 1 Person 'Jane Doe' referencing it"), so
 both the form and API clients can
 show a confirmation step before committing writes.
 
+"No API calls" is taken literally: two checks that *do* require a live
+read are therefore deferred to the real `POST /api/items` path and never
+attempted during preview —
+
+- the live property-datatype double-check against the wiki (§4), and
+- resolving a `{ label: "..." }` value to a QID via `wbsearchentities`
+  (§5.3).
+
+A preview response reflects this by listing any still-pending `{label}`
+searches on the relevant node rather than resolving them, and by not
+re-verifying datatypes it can't check without a request. Both checks run
+at the very start of creating each node for real, so a bad property
+datatype or an ambiguous label still fails before anything is written for
+that node (though earlier nodes in the same request may have already
+been created — see partial-failure handling above).
+
 ---
 
 ## 7. Authentication: MediaWiki OAuth
@@ -476,12 +492,52 @@ signing instead of bearer tokens; the rest of the app is agnostic to
 which flavor is in use since both resolve to "a signed HTTP client acting
 as user X," exposed as the same `WikibaseApiClient` interface.
 
-### Why not a shared bot account
+### Why not a shared bot account (by default)
 
 A single bot account would require every user to be pre-approved and
 would attribute all imports to one identity, losing per-user accountability
 and bypassing the wiki's own block/rights model. OAuth-per-user keeps
-Wikibase's own permissions and edit history authoritative.
+Wikibase's own permissions and edit history authoritative, which is why
+it's the default.
+
+### Auth mode selection: OAuth-per-user vs. a configured bot
+
+In practice there's also a legitimate non-interactive/service use case —
+scripted bulk imports with no browser available to complete an OAuth
+grant. Rather than force every such script to proxy through a human's
+session, the service supports a second, explicitly-configured mode:
+
+| `WIKIBASE_AUTH_MODE` | Identity used for every Wikibase write | When to use it |
+|---|---|---|
+| `oauth` (default) | Whichever user completed `/auth/login`; access token read from their session | The web form, and any interactive API client |
+| `bot` | A single shared account, logged in via **`Special:BotPasswords`** (`WIKIBASE_BOT_USERNAME`/`WIKIBASE_BOT_PASSWORD`) | Non-interactive/service callers of `POST /api/items*` (cron jobs, bulk-import scripts) |
+
+Both modes are exposed behind the same `WikibaseAuthenticator` interface
+(`src/wikibase/authenticator.ts`), so `WikibaseApiClient.createItem()`
+doesn't need to know which one is active:
+
+- `OAuthAuthenticator` attaches the session's access token as
+  `Authorization: Bearer <token>` on every request.
+- `BotPasswordAuthenticator` performs the classic MediaWiki bot-password
+  login dance (`action=query&meta=tokens&type=login` → `action=login` with
+  `lgname`/`lgpassword`/`lgtoken`) once, keeps the resulting session cookie
+  in memory, and reuses it (re-logging in transparently if a request ever
+  fails auth) — CSRF tokens for the actual edit are fetched the same way
+  regardless of which authenticator is active.
+
+`src/wikibase/authenticatorFactory.ts` is where `config.authMode` is read
+and the right authenticator is constructed per-request (`oauth`) or once
+and shared (`bot`); `requireAuth`/`attachUser`
+(`src/auth/middleware.ts`) attach a `{ username, mode }` to `req.user`
+either way, so downstream code (e.g. the "logged in as" display, or an
+edit summary) doesn't need to branch on the mode either.
+
+In `bot` mode there is still no per-user Wikibase-side distinction — every
+edit lands under the one bot account — so it should only be enabled for
+deployments that specifically want unattended/service writes and accept
+that trade-off; it does not require the human caller to have logged in
+via `/auth/login` at all (`requireAuth` always resolves to the bot
+identity in this mode).
 
 ---
 
@@ -670,8 +726,12 @@ atlantic_commons_imports/
 │   │   ├── itemResolver.ts
 │   │   └── dependencyGraph.ts
 │   ├── wikibase/
-│   │   ├── apiClient.ts           wbeditentity, wbsearchentities, etc.
-│   │   └── propertyMetadata.ts    formatter URL / format-regex cache
+│   │   ├── apiClient.ts           wbeditentity, wbsearchentities, wbgetentities
+│   │   │                          (property-metadata cache lives here, not a
+│   │   │                          separate file — see docs/wikibase-api-client.md)
+│   │   ├── authenticator.ts       WikibaseAuthenticator: OAuthAuthenticator,
+│   │   │                          BotPasswordAuthenticator (§7)
+│   │   └── authenticatorFactory.ts  picks one per config.authMode/request
 │   ├── routes/
 │   │   ├── api/
 │   │   │   ├── schemas.ts

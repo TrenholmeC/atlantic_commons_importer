@@ -1,10 +1,12 @@
 import type { DatatypeParser } from './types';
 import { stringParser } from './string';
 import { urlParser } from './url';
+import { wikibaseItemParser } from './wikibaseItem';
 
 export const parserRegistry: Record<string, DatatypeParser> = {
   string: stringParser,
   url: urlParser,
+  'wikibase-item': wikibaseItemParser,
 };
 
 export function getParser(datatype: string): DatatypeParser {
