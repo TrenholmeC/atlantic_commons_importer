@@ -26,16 +26,13 @@ const eta = new Eta({
 
 export interface RenderedField extends PropertySpec {
   formInputType: DatatypeParser['formInputType'];
+  /** Whether a real parser is registered for this field's datatype — distinct
+   *  from formInputType, since a registered parser can itself declare 'text'
+   *  (e.g. external-id). Drives the "no dedicated parser yet" hint below. */
+  hasParser: boolean;
   repeatable: boolean;
   /** Number of empty slots to render for the no-JS fallback. */
   initialSlots: number;
-}
-
-function resolveFormInputType(datatype: string): DatatypeParser['formInputType'] {
-  // Fall back to a plain text input for any datatype that doesn't have a
-  // registered parser yet (e.g. wikibase-item, external-id as of this
-  // writing) — those parsers are separate, concurrently-developed modules.
-  return parserRegistry[datatype]?.formInputType ?? 'text';
 }
 
 function toRenderedField(prop: PropertySpec): RenderedField {
@@ -43,7 +40,17 @@ function toRenderedField(prop: PropertySpec): RenderedField {
   const floor = Math.max(1, prop.cardinality.min);
   const cap = prop.cardinality.max === null ? Infinity : prop.cardinality.max;
   const initialSlots = repeatable ? Math.min(Math.max(floor, 2), cap) : 1;
-  return { ...prop, formInputType: resolveFormInputType(prop.datatype), repeatable, initialSlots };
+  const parser = parserRegistry[prop.datatype];
+  return {
+    ...prop,
+    // Fall back to a plain text input for any datatype that doesn't have a
+    // registered parser yet — those parsers are separate, independently-
+    // landing modules (see DESIGN.md §9).
+    formInputType: parser?.formInputType ?? 'text',
+    hasParser: parser !== undefined,
+    repeatable,
+    initialSlots,
+  };
 }
 
 function ensureCsrfToken(session: Express.Request['session']): string {

@@ -65,7 +65,7 @@
 
       <div class="hint">
         datatype: <%= field.datatype %>
-        <% if (field.formInputType === 'text' && field.datatype !== 'string' && field.datatype !== 'url') { %>
+        <% if (!field.hasParser) { %>
           — no dedicated parser registered yet for this datatype; accepting plain text
           (e.g. a QID such as "Q100" for a wikibase-item reference).
         <% } %>

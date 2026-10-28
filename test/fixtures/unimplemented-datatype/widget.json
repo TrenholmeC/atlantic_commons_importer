@@ -1,0 +1,14 @@
+{
+  "id": "widget",
+  "label": "Widget",
+  "description": "Fixture schema exercising a datatype with no registered parser.",
+  "labelLanguages": ["en"],
+  "properties": [
+    {
+      "pid": "P1",
+      "datatype": "time",
+      "label": "made on",
+      "cardinality": { "min": 0, "max": 1 }
+    }
+  ]
+}

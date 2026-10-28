@@ -1,3 +1,4 @@
+import path from 'node:path';
 import express from 'express';
 import session from 'express-session';
 import request from 'supertest';
@@ -16,8 +17,8 @@ import { SchemaRegistry } from '../src/schema/loadSchemas';
  * what the form's no-JS fallback POSTs and assert on its shape — this is
  * not a reimplementation of the real route.
  */
-function buildTestApp() {
-  const registry = new SchemaRegistry();
+function buildTestApp(schemaDir?: string) {
+  const registry = new SchemaRegistry(schemaDir);
   const app = express();
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
@@ -77,14 +78,22 @@ describe('web form routes', () => {
     expect(res.text).toMatch(/add-value-btn" data-pid="P35"/);
   });
 
-  it('falls back to a plain text input for datatypes with no registered parser', async () => {
-    const { app } = buildTestApp();
-    const res = await request(app).get('/items/new/song');
-    // P33/P26 are wikibase-item, which has no parser yet; P35 is
-    // external-id, also no parser yet. Both should render as a text input,
-    // not throw.
+  it('falls back to a plain text input, with a hint, for a datatype with no registered parser', async () => {
+    const { app } = buildTestApp(path.join(__dirname, 'fixtures', 'unimplemented-datatype'));
+    const res = await request(app).get('/items/new/widget');
     expect(res.status).toBe(200);
     expect(res.text).toContain('no dedicated parser registered yet');
+  });
+
+  it('does not show the "no dedicated parser" hint for datatypes that do have one', async () => {
+    const { app } = buildTestApp();
+    const res = await request(app).get('/items/new/song');
+    // P33/P26 are wikibase-item and P35 is external-id — both have real
+    // parsers now, so neither should trigger the fallback hint (regression
+    // test: formInputType alone can't tell "real text input" apart from
+    // "fell back to text", since external-id's real parser is also 'text').
+    expect(res.status).toBe(200);
+    expect(res.text).not.toContain('no dedicated parser registered yet');
   });
 
   it('404s for an unknown schema id', async () => {
