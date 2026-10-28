@@ -78,6 +78,17 @@ describe('web form routes', () => {
     expect(res.text).toMatch(/add-value-btn" data-pid="P35"/);
   });
 
+  it('pre-renders exactly one empty slot for an optional repeatable property (cardinality.min === 0)', async () => {
+    const { app } = buildTestApp();
+    const res = await request(app).get('/items/new/song');
+    // P35 (YouTube video ID) has cardinality { min: 0, max: null }. One of
+    // these inputs lives inside the <template>, the rest are pre-rendered
+    // slots — regression test for a bug where optional repeatable fields
+    // always got padded to 2 pre-rendered slots.
+    const inputs = res.text.match(/name="properties\[P35\]\[\]"/g) ?? [];
+    expect(inputs).toHaveLength(2);
+  });
+
   it('falls back to a plain text input, with a hint, for a datatype with no registered parser', async () => {
     const { app } = buildTestApp(path.join(__dirname, 'fixtures', 'unimplemented-datatype'));
     const res = await request(app).get('/items/new/widget');

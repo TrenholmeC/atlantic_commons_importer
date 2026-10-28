@@ -37,9 +37,12 @@ export interface RenderedField extends PropertySpec {
 
 function toRenderedField(prop: PropertySpec): RenderedField {
   const repeatable = prop.cardinality.max === null || prop.cardinality.max > 1;
-  const floor = Math.max(1, prop.cardinality.min);
+  // Exactly enough slots to satisfy cardinality.min, with a floor of 1 so
+  // there's always a box to type into — not padded up to 2 "in case you
+  // want more", which just left optional, normally-single-valued fields
+  // (e.g. a YouTube video id) looking like they needed two values.
   const cap = prop.cardinality.max === null ? Infinity : prop.cardinality.max;
-  const initialSlots = repeatable ? Math.min(Math.max(floor, 2), cap) : 1;
+  const initialSlots = repeatable ? Math.min(Math.max(1, prop.cardinality.min), cap) : 1;
   const parser = parserRegistry[prop.datatype];
   return {
     ...prop,

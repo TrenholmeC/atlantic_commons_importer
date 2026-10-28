@@ -625,14 +625,15 @@ definition to keep in sync.
   shape), but the *input widget* depends on `cardinality.max`:
   - `cardinality.max === 1` → a single input, no repeat controls.
   - `cardinality.max === null` or `> 1` → a repeating group: the server
-    renders `Math.min(max(cardinality.min, 2), cardinality.max ?? ∞)`
-    empty slots up front (so the no-JS fallback already has room for a
-    couple of values), plus a `<template>` block and a "+ Add another
-    value" button. A small vanilla-JS progressive-enhancement script
+    renders `Math.min(max(cardinality.min, 1), cardinality.max ?? ∞)`
+    empty slots up front — just enough to satisfy the minimum (floored at
+    1 so there's always a box to type into), not padded to 2 "in case you
+    want more" — plus a `<template>` block and a "+ Add another value"
+    button. A small vanilla-JS progressive-enhancement script
     (`public/js/repeatable-field.js`) clones the `<template>` on click to
     add more slots, and lets a slot be removed again. With JS disabled,
     the pre-rendered slots still work via a plain form POST; there's just
-    no way to add a third/fourth value without reloading with more
+    no way to add a second/third value without reloading with more
     pre-rendered slots.
 - **Item-reference fields** (`wikibase-item`) will render as an
   autocomplete box (hitting `/api/search-items`) with a toggle to switch
