@@ -6,7 +6,6 @@
   "properties": [
     {
       "pid": "P1",
-      "label": "made on",
       "cardinality": { "min": 0, "max": 1 }
     }
   ]

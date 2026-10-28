@@ -36,7 +36,10 @@
 
     <% it.fields.forEach(function(field){ %>
     <fieldset data-pid="<%= field.pid %>" data-repeatable="<%= field.repeatable ? '1' : '0' %>">
-      <legend><%= field.label %> (<%= field.pid %>)<% if (field.cardinality.min > 0) { %> *<% } %></legend>
+      <legend>
+        <%= field.labels.en %><% if (field.labels['fr-ca']) { %> / <%= field.labels['fr-ca'] %><% } %>
+        (<%= field.pid %>)<% if (field.cardinality.min > 0) { %> *<% } %>
+      </legend>
 
       <% if (!field.repeatable) { %>
         <div class="value-row">

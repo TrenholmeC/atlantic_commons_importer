@@ -126,29 +126,25 @@ extension could *generate* one from an EntitySchema (see §15).
   "id": "person",
   "label": "Person",
   "description": "A human being, with basic biographical statements.",
-  "labelLanguages": ["en", "fr"],     // which label/description languages the form exposes
-  "instanceOf": ["Q10"],              // auto-added "instance of" statement(s); see below
+  "labelLanguages": ["en", "fr-ca"],   // which label/description languages the form exposes
+  "instanceOf": ["Q10"],               // auto-added "instance of" statement(s); see below
   "properties": [
     {
       "pid": "P22",
-      "label": "date of birth",
       "cardinality": { "min": 0, "max": 1 },
       "precisionHint": "day"
     },
     {
       "pid": "P15",
-      "label": "sex or gender",
       "cardinality": { "min": 0, "max": 1 },
       "allowedValues": { "instanceOf": ["Q30"] }  // soft hint for autocomplete filtering
     },
     {
       "pid": "P40",
-      "label": "ORCID iD",
       "cardinality": { "min": 0, "max": 1 }
     },
     {
       "pid": "P18",
-      "label": "employer",
       "cardinality": { "min": 0, "max": null },  // repeatable
       "allowInlineCreation": true,
       "inlineSchema": "organization"             // schema id used to validate/create inline objects
@@ -157,36 +153,43 @@ extension could *generate* one from an EntitySchema (see §15).
 }
 ```
 
-Note what's *not* here: a `datatype` per property. A property's Wikibase
-datatype is a fact about the property itself (fixed once, on-wiki), not
-about any one schema that happens to use it — repeating it on every
-schema's property entry just invited drift between schemas that share a
-property. Instead, each schema directory carries one sibling
-`properties.json` mapping every PID used by any schema in that directory
-to its datatype, loaded once by `loadSchemas()`:
+Note what's *not* here: a `datatype` or a `label` per property. Both are
+facts about the property itself (fixed once, on-wiki), not about any one
+schema that happens to use it — repeating either on every schema's
+property entry just invited drift between schemas that share a property.
+Instead, each schema directory carries one sibling `properties.json`
+mapping every PID used by any schema in that directory to its datatype
+and labels, loaded once by `loadSchemas()`:
 
 ```jsonc
 // schemas/properties.json
 {
-  "P22": "time",
-  "P15": "wikibase-item",
-  "P40": "external-id",
-  "P18": "wikibase-item"
+  "P22": { "datatype": "time", "labels": { "en": "date of birth", "fr-ca": "date de naissance" } },
+  "P15": { "datatype": "wikibase-item", "labels": { "en": "sex or gender", "fr-ca": "sexe ou genre" } },
+  "P40": { "datatype": "external-id", "labels": { "en": "ORCID iD" } },
+  "P18": { "datatype": "wikibase-item", "labels": { "en": "employer", "fr-ca": "employeur" } }
 }
 ```
 
-`loadSchemas()` reads this file first, then enriches every property entry
-it parses out of the directory's schema files with the matching
-`datatype` before validating/returning the schema — so every downstream
-consumer (the resolver, the datatype parser registry, the web form) still
-sees a `PropertySpec` with `datatype` present, exactly as before; only the
-*on-disk authoring format* changed. A schema referencing a PID with no
-entry in `properties.json` fails to load with a clear error naming the
-offending PID, schema, and file. (In this project there is currently one
-bundled schema directory, so in practice this is one global properties
-file for the whole running app — "one per directory" is just what keeps
-test fixtures, which use their own small schema directories, isolated
-from the real one.)
+`labels.en` is required; `labels["fr-ca"]` is optional, since not every
+property has a Canadian French translation yet (`P40` above has none).
+`fr-ca` — not plain `fr` — is the only French variant this project uses
+anywhere a language code is needed (schema `labelLanguages`, property
+`labels`), since atlanticcommons.ca serves Atlantic Canada's Francophone
+communities, not metropolitan France.
+
+`loadSchemas()` reads `properties.json` first, then enriches every
+property entry it parses out of the directory's schema files with the
+matching `datatype`/`labels` before validating/returning the schema — so
+every downstream consumer (the resolver, the datatype parser registry,
+the web form) still sees a `PropertySpec` with both present, exactly as
+before; only the *on-disk authoring format* changed. A schema referencing
+a PID with no entry in `properties.json` fails to load with a clear error
+naming the offending PID, schema, and file. (In this project there is
+currently one bundled schema directory, so in practice this is one global
+properties file for the whole running app — "one per directory" is just
+what keeps test fixtures, which use their own small schema directories,
+isolated from the real one.)
 
 This `properties.json` datatype is still a local, possibly stale claim —
 the resolver separately double-checks it against live property metadata
@@ -207,7 +210,7 @@ Key fields per property entry:
 
 | Field | Purpose |
 |---|---|
-| `pid` | The Wikibase property ID. Its `datatype` is looked up from the directory's `properties.json`, not declared here (see above). |
+| `pid` | The Wikibase property ID. Its `datatype` and `labels` are looked up from the directory's `properties.json`, not declared here (see above). |
 | `cardinality.min`/`max` | Drives both form validation (required / "add another") and API validation. `max: null` = unbounded. |
 | `allowInlineCreation` + `inlineSchema` | Only meaningful for `wikibase-item` properties. Permits the value to be an inline object instead of a QID reference, validated against the named schema. |
 | `allowedValues` | Optional soft constraint used for autocomplete suggestions (e.g. restrict `wbsearchentities` results to instances of a class); not strictly enforced unless `strict: true` is set. |
@@ -594,7 +597,7 @@ schema listing, which is read-only metadata.
 ```jsonc
 {
   "schema": "person",
-  "labels": { "en": "Jane Doe", "fr": "Jane Doe" },
+  "labels": { "en": "Jane Doe", "fr-ca": "Jane Doe" },
   "descriptions": { "en": "marine biologist" },
   "properties": {
     "P22": ["1990-05-12"],

@@ -6,7 +6,6 @@
   "properties": [
     {
       "pid": "P99",
-      "label": "mystery",
       "cardinality": { "min": 0, "max": 1 }
     }
   ]

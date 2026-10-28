@@ -14,14 +14,14 @@ export function loadSchemas(dir: string = path.join(__dirname, 'schemas')): Map<
     const rawSchema = rawItemSchemaSchema.parse(raw);
 
     const properties = rawSchema.properties.map((prop) => {
-      const datatype = propertyRegistry.get(prop.pid);
-      if (!datatype) {
+      const definition = propertyRegistry.get(prop.pid);
+      if (!definition) {
         throw new Error(
           `Unknown property "${prop.pid}" referenced by schema "${rawSchema.id}" in ${file} — ` +
             `add it to ${PROPERTIES_FILE} in ${dir}.`,
         );
       }
-      return { ...prop, datatype };
+      return { ...prop, datatype: definition.datatype, labels: definition.labels };
     });
 
     const parsed = itemSchemaSchema.parse({ ...rawSchema, properties });

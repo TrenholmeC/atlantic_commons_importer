@@ -31,10 +31,24 @@ export const datatypeSchema = z.enum([
 
 export type Datatype = z.infer<typeof datatypeSchema>;
 
+/**
+ * A property's label is likewise intrinsic to the property, not to any one
+ * schema that uses it — so, like datatype, it lives in the global
+ * properties.json instead of being repeated per schema. `en` is required;
+ * `fr-ca` (Canadian French — the project's French, per DESIGN.md §1) is
+ * optional since not every property has a translation yet.
+ */
+export const propertyLabelsSchema = z.object({
+  en: z.string(),
+  'fr-ca': z.string().optional(),
+});
+
+export type PropertyLabels = z.infer<typeof propertyLabelsSchema>;
+
 export const propertySpecSchema = z.object({
   pid: z.string().regex(/^P[1-9]\d*$/),
   datatype: datatypeSchema,
-  label: z.string(),
+  labels: propertyLabelsSchema,
   cardinality: cardinalitySchema,
   default: z.array(z.unknown()).optional(),
   hidden: z.boolean().optional(),
@@ -59,10 +73,10 @@ export const itemSchemaSchema = z.object({
 
 /**
  * The on-disk shape of a property entry inside a schema *.json file: same
- * as propertySpecSchema minus `datatype`, which the loader fills in from
- * the directory's properties.json instead (see loadSchemas.ts).
+ * as propertySpecSchema minus `datatype` and `labels`, which the loader
+ * fills in from the directory's properties.json instead (see loadSchemas.ts).
  */
-export const rawPropertySpecSchema = propertySpecSchema.omit({ datatype: true });
+export const rawPropertySpecSchema = propertySpecSchema.omit({ datatype: true, labels: true });
 
 /** The on-disk shape of a schema *.json file, before datatype enrichment. */
 export const rawItemSchemaSchema = itemSchemaSchema.extend({

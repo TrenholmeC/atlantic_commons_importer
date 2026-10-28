@@ -2,22 +2,19 @@
   "id": "song",
   "label": "Song",
   "description": "A stand alone song or a track from an album.",
-  "labelLanguages": ["en", "fr"],
+  "labelLanguages": ["en", "fr-ca"],
   "instanceOf": ["Q1062"],
   "properties": [
     {
       "pid": "P33",
-      "label": "part of",
       "cardinality": { "min": 1, "max": 1 }
     },
     {
       "pid": "P26",
-      "label": "performer",
       "cardinality": { "min": 1, "max": 1 }
     },
     {
       "pid": "P35",
-      "label": "YouTube video ID",
       "cardinality": { "min": 0, "max": null }
     }
   ]

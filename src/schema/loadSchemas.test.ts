@@ -12,7 +12,7 @@ describe('loadSchemas', () => {
     const schemas = loadSchemas(path.join(__dirname, 'schemas'));
     for (const schema of schemas.values()) {
       expect(schema.instanceOf?.length).toBeGreaterThan(0);
-      expect(schema.properties.some((property) => property.label === 'instance of')).toBe(false);
+      expect(schema.properties.some((property) => property.labels.en === 'instance of')).toBe(false);
     }
   });
 
@@ -22,13 +22,20 @@ describe('loadSchemas', () => {
     );
   });
 
-  it('enriches each property with its datatype from the directory\'s properties.json', () => {
+  it('enriches each property with its datatype and labels from the directory\'s properties.json', () => {
     const schemas = loadSchemas(path.join(__dirname, 'schemas'));
     const song = schemas.get('song');
-    const byPid = new Map(song?.properties.map((prop) => [prop.pid, prop.datatype]));
-    expect(byPid.get('P33')).toBe('wikibase-item');
-    expect(byPid.get('P26')).toBe('wikibase-item');
-    expect(byPid.get('P35')).toBe('external-id');
+    const byPid = new Map(song?.properties.map((prop) => [prop.pid, prop]));
+    expect(byPid.get('P33')?.datatype).toBe('wikibase-item');
+    expect(byPid.get('P26')?.datatype).toBe('wikibase-item');
+    expect(byPid.get('P35')?.datatype).toBe('external-id');
+    expect(byPid.get('P26')?.labels).toEqual({ en: 'performer', 'fr-ca': 'interprète' });
+  });
+
+  it('uses Canadian French (fr-ca), not plain French, for the bundled schema', () => {
+    const schemas = loadSchemas(path.join(__dirname, 'schemas'));
+    expect(schemas.get('song')?.labelLanguages).toContain('fr-ca');
+    expect(schemas.get('song')?.labelLanguages).not.toContain('fr');
   });
 
   it('throws a clear error when a schema references a property missing from properties.json', () => {

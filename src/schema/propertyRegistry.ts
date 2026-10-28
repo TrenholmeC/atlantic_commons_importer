@@ -1,16 +1,22 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { datatypeSchema, type Datatype } from './schemaTypes';
+import { datatypeSchema, propertyLabelsSchema } from './schemaTypes';
 
 /**
  * properties.json maps each PID used by the schemas in its directory to
- * its Wikibase datatype — defined once, instead of repeated on every
- * schema's property entry. See DESIGN.md §4.
+ * its Wikibase datatype and labels — both defined once, instead of
+ * repeated on every schema's property entry. See DESIGN.md §4.
  */
-export const propertiesFileSchema = z.record(z.string().regex(/^P[1-9]\d*$/), datatypeSchema);
+export const propertyDefinitionSchema = z.object({
+  datatype: datatypeSchema,
+  labels: propertyLabelsSchema,
+});
 
-export type PropertyRegistry = Map<string, Datatype>;
+export const propertiesFileSchema = z.record(z.string().regex(/^P[1-9]\d*$/), propertyDefinitionSchema);
+
+export type PropertyDefinition = z.infer<typeof propertyDefinitionSchema>;
+export type PropertyRegistry = Map<string, PropertyDefinition>;
 
 /**
  * Loads `${dir}/properties.json`. A directory with no properties.json (e.g.

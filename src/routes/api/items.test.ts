@@ -43,7 +43,7 @@ const personSchema: ItemSchema = {
     {
       pid: 'P18',
       datatype: 'wikibase-item',
-      label: 'employer',
+      labels: { en: 'employer' },
       cardinality: { min: 0, max: null },
       allowInlineCreation: true,
       inlineSchema: 'organization',

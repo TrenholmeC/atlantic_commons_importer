@@ -13,7 +13,7 @@ function fakeWikibase(metadata: PropertyMetadata): WikibaseApiClient {
 const orcidProperty: PropertySpec = {
   pid: 'P40',
   datatype: 'external-id',
-  label: 'ORCID iD',
+  labels: { en: 'ORCID iD' },
   cardinality: { min: 0, max: 1 },
 };
 

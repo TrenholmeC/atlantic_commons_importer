@@ -41,7 +41,7 @@ const organizationSchema: ItemSchema = {
     {
       pid: 'P23',
       datatype: 'wikibase-item',
-      label: 'parent organization',
+      labels: { en: 'parent organization' },
       cardinality: { min: 0, max: null },
       allowInlineCreation: true,
       inlineSchema: 'organization',
@@ -59,7 +59,7 @@ const personSchema: ItemSchema = {
     {
       pid: 'P18',
       datatype: 'wikibase-item',
-      label: 'employer',
+      labels: { en: 'employer' },
       cardinality: { min: 0, max: null },
       allowInlineCreation: true,
       inlineSchema: 'organization',
@@ -67,13 +67,13 @@ const personSchema: ItemSchema = {
     {
       pid: 'P20',
       datatype: 'wikibase-item',
-      label: 'funder',
+      labels: { en: 'funder' },
       cardinality: { min: 0, max: null },
     },
     {
       pid: 'P26',
       datatype: 'wikibase-item',
-      label: 'required escort',
+      labels: { en: 'required escort' },
       cardinality: { min: 1, max: 1 },
     },
   ],

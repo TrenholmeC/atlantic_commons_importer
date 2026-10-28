@@ -161,13 +161,13 @@ async function buildTree(
     if (values.length < propSpec.cardinality.min) {
       ctx.fieldErrors.push({
         path: basePath,
-        message: `Expected at least ${propSpec.cardinality.min} value(s) for "${propSpec.label}".`,
+        message: `Expected at least ${propSpec.cardinality.min} value(s) for "${propSpec.labels.en}".`,
       });
     }
     if (propSpec.cardinality.max !== null && values.length > propSpec.cardinality.max) {
       ctx.fieldErrors.push({
         path: basePath,
-        message: `Expected at most ${propSpec.cardinality.max} value(s) for "${propSpec.label}".`,
+        message: `Expected at most ${propSpec.cardinality.max} value(s) for "${propSpec.labels.en}".`,
       });
     }
 

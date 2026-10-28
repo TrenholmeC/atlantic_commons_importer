@@ -70,7 +70,7 @@ describe('wikibaseItemParser.parse', () => {
       property: {
         pid: 'P18',
         datatype: 'wikibase-item',
-        label: 'employer',
+        labels: { en: 'employer' },
         cardinality: { min: 0, max: null },
         allowInlineCreation: true,
         inlineSchema: 'organization',
@@ -94,7 +94,7 @@ describe('wikibaseItemParser.parse', () => {
       property: {
         pid: 'P18',
         datatype: 'wikibase-item',
-        label: 'employer',
+        labels: { en: 'employer' },
         cardinality: { min: 0, max: null },
         allowInlineCreation: true,
         inlineSchema: 'organization',
@@ -114,7 +114,7 @@ describe('wikibaseItemParser.parse', () => {
       property: {
         pid: 'P18',
         datatype: 'wikibase-item',
-        label: 'employer',
+        labels: { en: 'employer' },
         cardinality: { min: 0, max: null },
       },
     });
@@ -128,7 +128,7 @@ describe('wikibaseItemParser.parse', () => {
       property: {
         pid: 'P18',
         datatype: 'wikibase-item',
-        label: 'employer',
+        labels: { en: 'employer' },
         cardinality: { min: 0, max: null },
         allowInlineCreation: true,
         inlineSchema: 'organization',
@@ -145,7 +145,7 @@ describe('wikibaseItemParser.parse', () => {
       property: {
         pid: 'P18',
         datatype: 'wikibase-item',
-        label: 'employer',
+        labels: { en: 'employer' },
         cardinality: { min: 0, max: null },
         allowInlineCreation: true,
         inlineSchema: 'organization',
@@ -162,7 +162,7 @@ describe('wikibaseItemParser.parse', () => {
       property: {
         pid: 'P18',
         datatype: 'wikibase-item',
-        label: 'employer',
+        labels: { en: 'employer' },
         cardinality: { min: 0, max: null },
         allowInlineCreation: true,
         inlineSchema: 'organization',
@@ -195,7 +195,7 @@ describe('wikibaseItemParser.format', () => {
       property: {
         pid: 'P18',
         datatype: 'wikibase-item',
-        label: 'employer',
+        labels: { en: 'employer' },
         cardinality: { min: 0, max: null },
         allowInlineCreation: true,
         inlineSchema: 'organization',

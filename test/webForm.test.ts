@@ -134,7 +134,7 @@ describe('web form routes', () => {
     const postRes = await agent.post('/items/new/song').type('form').send({
       _csrf: csrfToken,
       'labels[en]': 'Example Song',
-      'labels[fr]': 'Chanson Exemple',
+      'labels[fr-ca]': 'Chanson Exemple',
       'descriptions[en]': 'a song',
       'properties[P33][]': 'Q100',
       'properties[P26][]': 'Q200',
@@ -144,7 +144,7 @@ describe('web form routes', () => {
     expect(postRes.status).toBe(201);
     expect(getCapturedPayload()).toEqual({
       schema: 'song',
-      labels: { en: 'Example Song', fr: 'Chanson Exemple' },
+      labels: { en: 'Example Song', 'fr-ca': 'Chanson Exemple' },
       descriptions: { en: 'a song' },
       properties: {
         P33: ['Q100'],

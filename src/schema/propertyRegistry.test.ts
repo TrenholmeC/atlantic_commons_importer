@@ -3,11 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { loadPropertyRegistry } from './propertyRegistry';
 
 describe('loadPropertyRegistry', () => {
-  it('loads the bundled properties.json into a pid -> datatype map', () => {
+  it('loads the bundled properties.json into a pid -> { datatype, labels } map', () => {
     const registry = loadPropertyRegistry(path.join(__dirname, 'schemas'));
-    expect(registry.get('P33')).toBe('wikibase-item');
-    expect(registry.get('P26')).toBe('wikibase-item');
-    expect(registry.get('P35')).toBe('external-id');
+    expect(registry.get('P33')?.datatype).toBe('wikibase-item');
+    expect(registry.get('P26')?.datatype).toBe('wikibase-item');
+    expect(registry.get('P35')?.datatype).toBe('external-id');
+    expect(registry.get('P35')?.labels).toEqual({ en: 'YouTube video ID', 'fr-ca': 'ID de vidéo YouTube' });
   });
 
   it('returns an empty registry when the directory has no properties.json', () => {

@@ -1,5 +1,14 @@
 {
-  "P33": "wikibase-item",
-  "P26": "wikibase-item",
-  "P35": "external-id"
+  "P33": {
+    "datatype": "wikibase-item",
+    "labels": { "en": "part of", "fr-ca": "fait partie de" }
+  },
+  "P26": {
+    "datatype": "wikibase-item",
+    "labels": { "en": "performer", "fr-ca": "interprète" }
+  },
+  "P35": {
+    "datatype": "external-id",
+    "labels": { "en": "YouTube video ID", "fr-ca": "ID de vidéo YouTube" }
+  }
 }

@@ -6,19 +6,24 @@ const songSchema: ItemSchema = {
   id: 'song',
   label: 'Song',
   description: 'A stand alone song or a track from an album.',
-  labelLanguages: ['en', 'fr'],
+  labelLanguages: ['en', 'fr-ca'],
   instanceOf: ['Q1062'],
   properties: [
-    { pid: 'P33', datatype: 'wikibase-item', label: 'part of', cardinality: { min: 1, max: 1 } },
-    { pid: 'P26', datatype: 'wikibase-item', label: 'performer', cardinality: { min: 1, max: 1 } },
-    { pid: 'P35', datatype: 'external-id', label: 'YouTube video ID', cardinality: { min: 0, max: null } },
+    { pid: 'P33', datatype: 'wikibase-item', labels: { en: 'part of' }, cardinality: { min: 1, max: 1 } },
+    { pid: 'P26', datatype: 'wikibase-item', labels: { en: 'performer' }, cardinality: { min: 1, max: 1 } },
+    {
+      pid: 'P35',
+      datatype: 'external-id',
+      labels: { en: 'YouTube video ID' },
+      cardinality: { min: 0, max: null },
+    },
   ],
 };
 
 describe('buildItemPayload', () => {
   it('builds the documented payload shape with every property value as an array', () => {
     const payload = buildItemPayload(songSchema, {
-      labels: { en: 'Example Song', fr: 'Chanson Exemple' },
+      labels: { en: 'Example Song', 'fr-ca': 'Chanson Exemple' },
       descriptions: { en: 'a song' },
       properties: {
         P33: 'Q100',
@@ -29,7 +34,7 @@ describe('buildItemPayload', () => {
 
     expect(payload).toEqual({
       schema: 'song',
-      labels: { en: 'Example Song', fr: 'Chanson Exemple' },
+      labels: { en: 'Example Song', 'fr-ca': 'Chanson Exemple' },
       descriptions: { en: 'a song' },
       properties: {
         P33: ['Q100'],
