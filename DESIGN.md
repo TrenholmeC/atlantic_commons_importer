@@ -1,0 +1,693 @@
+# Atlantic Commons Wikibase Item Importer — Design Document
+
+## 1. Overview
+
+This project is a service for creating new items on the Wikibase instance at
+**https://atlanticcommons.ca**, driven by declarative **item schemas** written
+in JSON. A schema describes which properties an item of a given "shape"
+(e.g. Person, Organization, Place) should carry, what Wikibase datatype each
+property expects, and how many values are allowed.
+
+Given a schema, the service exposes two equivalent entry points to create an
+item:
+
+1. **A web form**, generated from the schema, that a logged-in wiki user
+   fills out by hand.
+2. **A JSON API endpoint** that accepts a payload shaped by the same schema,
+   for scripted/bulk imports.
+
+Both paths converge on the same validation, parsing, and item-creation
+pipeline — the form is a UI over the API, not a separate code path.
+
+### Goals
+
+- One schema definition drives both the form and the API.
+- Every Wikibase property datatype has a dedicated parser that knows how to
+  validate, normalize, and serialize values of that type into a Wikibase
+  `DataValue`/snak.
+- External-identifier properties accept either a bare ID or a full URL
+  (e.g. a paste from the browser address bar), and normalize to the ID.
+- Properties whose datatype is `wikibase-item` accept either a reference to
+  an **existing** item (QID) or an **inline JSON object** describing a new
+  item to create (which is itself schema-validated and created first).
+- The web form supports adding multiple values per property, since Wikibase
+  statements are inherently repeatable.
+- Authentication is via MediaWiki OAuth, so **any account on the target
+  wiki** can use the service — there is no separate user database.
+
+### Non-goals (v1)
+
+- Editing or deleting existing items (create-only).
+- Qualifiers and references on statements (see §15, Future Extensions).
+- Lexeme/Sense/Form entities (items only).
+- A SPA/client framework — the form is server-rendered with progressive
+  enhancement; see §10.
+
+---
+
+## 2. Wikibase concepts used in this doc
+
+| Term | Meaning |
+|---|---|
+| **Item** | An entity with a QID (e.g. `Q100`, a hypothetical "Dalhousie University" item on atlanticcommons.ca). What this service creates. |
+| **Property** | An entity with a PID (e.g. `P10`, a hypothetical "instance of" property on atlanticcommons.ca) that defines a statement's predicate and has exactly one **datatype**. |
+| **Datatype** | The kind of value a property accepts: `string`, `wikibase-item`, `external-id`, `quantity`, `time`, `url`, `monolingualtext`, `globe-coordinate`, `commonsMedia`, `math`, `geo-shape`, `tabular-data`, `musical-notation`, `wikibase-property`, `wikibase-lexeme`/`-sense`/`-form` (not used here). |
+| **Statement/Claim** | A property + one or more values attached to an item. |
+| **Snak** | The low-level (property, datatype, value) triple the Wikibase API expects inside `wbeditentity`/`wbcreateclaim` payloads. |
+| **Formatter URL** | A property-level statement holding a URL template (`$1` placeholder) used to turn an external ID into a clickable link — and, inverted, to strip a pasted URL back down to an ID. Every Wikibase install assigns its own PID to this concept, so the service reads *which* PID carries it from config rather than assuming it matches another wiki's numbering. |
+| **Formatter regex** | A property-level constraint statement describing the ID's valid shape; used to validate IDs. Also configured by PID rather than hard-coded, for the same reason. |
+
+---
+
+## 3. High-level architecture
+
+```
+                    ┌─────────────────────────────────────────┐
+                    │              Express app                 │
+                    │                                           │
+   Browser ───HTML─▶│  Web routes  ─┐                           │
+   (form UI)  ◀──────               │                           │
+                    │               ▼                           │
+                    │        Schema-driven form renderer         │
+                    │               │ (POST → JSON payload)      │
+                    │               ▼                           │
+   API client ─────▶│  API routes  ─────────▶ Validation/Resolver│
+   (JSON payload)   │                              │             │
+                    │                              ▼             │
+                    │                    Datatype Parser Registry│
+                    │                              │             │
+                    │                              ▼             │
+                    │                  Recursive Item Resolver   │
+                    │               (creates inline sub-items    │
+                    │                depth-first, then parent)   │
+                    │                              │             │
+                    │                              ▼             │
+                    │                     Wikibase API Client    │
+                    │            (wbeditentity, wbsearchentities,│
+                    │             property metadata, OAuth-signed)│
+                    └───────────────┬───────────────────────────┘
+                                    │ HTTPS
+                                    ▼
+                    https://atlanticcommons.ca/w/api.php
+```
+
+Core modules:
+
+- **Schema module** — loads, validates, and caches item schemas (JSON files
+  on disk for v1; could move to a DB-backed registry later).
+- **Datatype parser registry** — one parser per Wikibase datatype.
+- **Resolver** — walks a submission against a schema, resolves/creates
+  nested items, and assembles the final `wbeditentity` payload.
+- **Wikibase API client** — thin wrapper around the MediaWiki/Wikibase
+  action API, with OAuth-signed requests performed as the logged-in user.
+- **Auth module** — MediaWiki OAuth 2.0 login, token storage, session
+  middleware.
+- **Web routes** — render schema-driven forms and handle form submission by
+  converting `multipart/form-data`/`urlencoded` bodies into the same JSON
+  shape the API expects, then calling the same resolver.
+- **API routes** — accept the JSON payload directly.
+
+---
+
+## 4. Item Schema format
+
+An item schema is a JSON document describing one "shape" of item. It is NOT
+a ShEx EntitySchema (the `M`-prefixed pages on-wiki) — it's a simpler,
+form/API-oriented descriptor purpose-built for this tool. A future
+extension could *generate* one from an EntitySchema (see §15).
+
+```jsonc
+// schemas/person.json
+// Note: all PIDs/QIDs below are illustrative placeholders for
+// atlanticcommons.ca. They are assigned independently of any other
+// Wikibase install and must be looked up/configured per deployment,
+// not assumed from another wiki's numbering.
+{
+  "id": "person",
+  "label": "Person",
+  "description": "A human being, with basic biographical statements.",
+  "labelLanguages": ["en", "fr"],     // which label/description languages the form exposes
+  "instanceOf": ["Q10"],              // auto-added P10 statement(s); optional convenience
+  "properties": [
+    {
+      "pid": "P10",
+      "datatype": "wikibase-item",
+      "label": "instance of",
+      "cardinality": { "min": 1, "max": null },
+      "default": ["Q10"],
+      "hidden": true                 // pre-filled, not shown on the form
+    },
+    {
+      "pid": "P22",
+      "datatype": "time",
+      "label": "date of birth",
+      "cardinality": { "min": 0, "max": 1 },
+      "precisionHint": "day"
+    },
+    {
+      "pid": "P15",
+      "datatype": "wikibase-item",
+      "label": "sex or gender",
+      "cardinality": { "min": 0, "max": 1 },
+      "allowedValues": { "instanceOf": ["Q30"] }  // soft hint for autocomplete filtering
+    },
+    {
+      "pid": "P40",
+      "datatype": "external-id",
+      "label": "ORCID iD",
+      "cardinality": { "min": 0, "max": 1 }
+    },
+    {
+      "pid": "P18",
+      "datatype": "wikibase-item",
+      "label": "employer",
+      "cardinality": { "min": 0, "max": null },  // repeatable
+      "allowInlineCreation": true,
+      "inlineSchema": "organization"             // schema id used to validate/create inline objects
+    }
+  ]
+}
+```
+
+Key fields per property entry:
+
+| Field | Purpose |
+|---|---|
+| `pid` | The Wikibase property ID. |
+| `datatype` | Must match the property's real datatype on-wiki; the server double-checks this against live property metadata at resolve time and rejects mismatches (schemas drift as properties change). |
+| `cardinality.min`/`max` | Drives both form validation (required / "add another") and API validation. `max: null` = unbounded. |
+| `allowInlineCreation` + `inlineSchema` | Only meaningful for `wikibase-item` properties. Permits the value to be an inline object instead of a QID reference, validated against the named schema. |
+| `allowedValues` | Optional soft constraint used for autocomplete suggestions (e.g. restrict `wbsearchentities` results to instances of a class); not strictly enforced unless `strict: true` is set. |
+| `default` / `hidden` | Pre-filled values not exposed as form inputs (e.g. a fixed `P10`). |
+
+A top-level `GET /api/schemas` lists available schemas; `GET
+/api/schemas/:id` returns one, for clients that want to build their own UI
+or validate payloads client-side before posting.
+
+---
+
+## 5. Datatype parser framework
+
+Every Wikibase datatype has a dedicated parser implementing a common
+interface. This is the extensibility seam: adding support for a new
+datatype means adding one file.
+
+```ts
+// src/datatypes/types.ts
+export interface ParseContext {
+  pid: string;
+  wikibase: WikibaseApiClient;   // for lookups (property metadata, search, etc.)
+}
+
+export interface ParsedValue {
+  snakType: 'value' | 'somevalue' | 'novalue';
+  dataValue?: {
+    type: string;       // Wikibase DataValue type, e.g. "string", "wikibase-entityid", "time"
+    value: unknown;
+  };
+}
+
+export interface DatatypeParser {
+  datatype: string;                          // e.g. "external-id"
+  formInputType: 'text' | 'select' | 'date' | 'number' | 'coordinate' | 'file' | 'item-picker';
+  multiline?: boolean;
+
+  /** Validate + normalize raw user/API input (string, number, or object) into a ParsedValue. */
+  parse(raw: unknown, ctx: ParseContext): Promise<ParsedValue>;
+
+  /** Inverse, for pre-filling a form or showing a human-readable preview. */
+  format(value: ParsedValue, ctx: ParseContext): Promise<string>;
+}
+```
+
+A registry maps `datatype -> DatatypeParser`:
+
+```ts
+// src/datatypes/registry.ts
+export const parserRegistry: Record<string, DatatypeParser> = {
+  string: stringParser,
+  monolingualtext: monolingualTextParser,
+  url: urlParser,
+  'external-id': externalIdParser,
+  'wikibase-item': wikibaseItemParser,
+  'wikibase-property': wikibasePropertyParser,
+  quantity: quantityParser,
+  time: timeParser,
+  'globe-coordinate': globeCoordinateParser,
+  commonsMedia: commonsMediaParser,
+  math: mathParser,
+  'geo-shape': geoShapeParser,
+  'tabular-data': tabularDataParser,
+  'musical-notation': musicalNotationParser,
+};
+```
+
+### 5.1 Notable parsers
+
+**`string` / `monolingualtext`** — straightforward; `monolingualtext`
+additionally requires/accepts a language code (defaults to the schema's
+primary language or a per-value override).
+
+**`time`** — accepts ISO-8601-ish input (`"1990-05-12"`, `"1990"`, `"1990-05"`)
+from the form, and either that or a raw Wikibase time object from the API
+path. Infers Wikibase precision (9=year … 11=day) from the input's
+granularity unless `precisionHint` on the schema overrides it. Produces
+`{"time": "+1990-05-12T00:00:00Z", "precision": 11, "calendarmodel": "https://atlanticcommons.ca/entity/Q1", ...}`
+(`Q1` here being atlanticcommons.ca's own Gregorian calendar item — every
+Wikibase install has one, under its own local QID).
+
+**`quantity`** — accepts `"42"`, `42`, or `{"amount": 42, "unit": "Q70"}`
+(`Q70` being, say, atlanticcommons.ca's "kilometre" item); defaults `unit`
+to `1` (dimensionless) when omitted.
+
+**`globe-coordinate`** — accepts `"lat,lon"` strings or `{lat, lon,
+precision?}` objects.
+
+**`external-id`** — see §5.2, the property with the most special-casing.
+
+**`wikibase-item`** — see §5.3, the other property with special-casing
+(inline creation).
+
+**`wikibase-property`** — same shape as `wikibase-item` but resolves/
+validates against property entities (PIDs) instead of items; inline
+creation is not offered (creating new properties is out of scope — it
+requires wiki-admin rights atlanticcommons.ca reserves separately).
+
+### 5.2 External-id: accepting both IDs and URLs
+
+External-id properties (ORCID, VIAF, ISNI, GitHub username, etc.) are the
+one place users most often paste a URL instead of a bare ID. The parser:
+
+1. Receives raw input, e.g. `"https://orcid.org/0000-0001-2345-6789"` or
+   `"0000-0001-2345-6789"`.
+2. Looks up the property's **formatter URL** (the formatter-URL statement
+   on the property entity — e.g. `https://orcid.org/$1` for atlanticcommons.ca's
+   ORCID iD property — via the Wikibase API, using the formatter-URL PID
+   configured for this install; cached per property for the process
+   lifetime, TTL-refreshed — see `src/wikibase/propertyMetadata.ts`).
+3. If the input looks like a URL (`/^https?:\/\//`):
+   - Build a regex from the formatter URL by escaping it and replacing
+     `$1` with a capture group, then match the input against it.
+   - If it matches, extract the ID from the capture group.
+   - If the formatter URL doesn't match but the input is still a URL, fall
+     back to a small table of well-known per-property URL patterns
+     (configurable in the schema as `urlPatterns: ["https?://orcid\\.org/(.+)"]`)
+     for cases where the formatter URL on-wiki is stale or uses unusual
+     templating.
+   - If nothing matches, reject with a descriptive error ("couldn't
+     extract an ORCID iD from that URL — paste just the ID instead").
+4. If the input is not URL-shaped, treat it as a bare ID directly.
+5. Validate the resulting ID against the property's **format constraint**
+   regex (read from the format-as-a-regular-expression constraint
+   statement on the property, via the configured constraint PID, if
+   present) and reject with a precise error if it fails.
+6. Store the normalized bare ID as the `external-id` DataValue — Wikibase
+   itself renders it back out as a link using the formatter URL, so the
+   stored value is always the ID, never the URL.
+
+```ts
+// src/datatypes/externalId.ts (sketch)
+async function parse(raw: unknown, ctx: ParseContext) {
+  const input = String(raw).trim();
+  const meta = await ctx.wikibase.getPropertyMetadata(ctx.pid); // cached
+  let id = input;
+  if (/^https?:\/\//i.test(input)) {
+    id = extractIdFromUrl(input, meta.formatterUrl, meta.extraUrlPatterns)
+      ?? fail(`Could not extract an ID from "${input}" for ${meta.label}.`);
+  }
+  if (meta.formatRegex && !new RegExp(meta.formatRegex).test(id)) {
+    fail(`"${id}" doesn't match the expected format for ${meta.label}.`);
+  }
+  return { snakType: 'value', dataValue: { type: 'string', value: id } };
+}
+```
+
+### 5.3 `wikibase-item`: existing reference or inline creation
+
+Input shapes accepted for a `wikibase-item`-typed field:
+
+```jsonc
+// 1. Existing item by QID (string shorthand)
+"Q100"
+
+// 2. Existing item by QID (explicit object)
+{ "id": "Q100" }
+
+// 3. Existing item resolved by search label (form convenience; resolved via
+//    wbsearchentities, must disambiguate to exactly one hit or the request fails)
+{ "label": "Alexander Graham Bell" }
+
+// 4. Inline creation — only if the schema property sets allowInlineCreation: true
+{
+  "create": {
+    "schema": "organization",      // must match property's inlineSchema, or be omitted to use the default
+    "labels": { "en": "Bedford Institute of Oceanography" },
+    "properties": {
+      "P10": ["Q60"],
+      "P23": ["Q50"]
+    }
+  }
+}
+```
+
+The parser itself only *validates shape* (is this a QID string, a `{id}`,
+a `{label}`, or a `{create}` object, and — for `{create}` — does the
+referenced schema exist and is `allowInlineCreation` true for this
+property?). It does **not** perform creation; that's the resolver's job
+(§6), because creation must happen in dependency order and be visible to
+sibling resolutions (e.g. two properties both referencing the same inline
+object by a local `$ref`-style key, or needing to roll back on partial
+failure).
+
+The parser's output for an unresolved inline object is a placeholder
+(`{ snakType: 'pending-create', createSpec: {...} }`) that the resolver
+replaces with a concrete `{ snakType: 'value', dataValue: { type:
+'wikibase-entityid', value: { id: 'Q<new>' } } }` once the sub-item is
+created.
+
+---
+
+## 6. Recursive item resolution & creation
+
+The resolver (`src/resolver/itemResolver.ts`) is the orchestrator that
+turns a validated submission tree into actual Wikibase edits.
+
+### Algorithm
+
+1. **Validate shape** top-down: for the root schema and payload, run every
+   property's datatype parser, recursing into `{create: {...}}` nodes by
+   validating them against their own schema (producing a tree, not yet
+   created).
+2. **Flatten to a dependency graph**: every `{create}` node becomes a
+   pending node; a node's dependencies are its own nested `{create}`
+   children. (Item schemas for everyday entities are shallow — people,
+   orgs, places — so in practice this is a small tree, not a general
+   graph; but the algorithm handles arbitrary nesting depth.)
+3. **Cycle detection**: reject if a `{create}` node is found to (indirectly)
+   reference itself — inline creation has no way to produce a cycle
+   intentionally, so any cycle found is a payload error, not a valid
+   use case (e.g. two organizations each inline-creating the other as
+   employer).
+4. **Create depth-first, leaves first**: for each leaf `{create}` node
+   (no un-created dependencies), call the Wikibase API client's
+   `createItem()`, obtain its new QID, and substitute that QID wherever
+   the node was referenced (including possibly multiple sibling
+   properties pointing at the *same* inline object via a `$ref` id — see
+   below).
+5. Repeat until only the root remains, then create the root item with all
+   its now-fully-resolved statements.
+6. **Partial failure handling**: creations already performed are **not**
+   rolled back (Wikibase has no multi-entity transaction primitive) — but
+   the API response includes every QID created so far, plus which step
+   failed, so the caller/form can show the user exactly what exists and
+   let them fix just the remaining piece (e.g. re-submit referencing the
+   already-created organization by QID instead of re-creating it).
+
+### Shared inline references
+
+To let one inline sub-item be referenced from two properties (e.g. "buried
+at" and "founded by" both pointing at the same new org), inline `{create}`
+objects may carry a local `$id`:
+
+```jsonc
+"properties": {
+  "P18": { "create": { "$id": "org1", "schema": "organization", "labels": {"en": "Bedford Institute of Oceanography"} } },
+  "P19": { "$ref": "org1" }
+}
+```
+
+The resolver creates `org1` once and substitutes its QID at every `$ref`
+site.
+
+### Dry-run / preview mode
+
+`POST /api/items/preview` runs steps 1–3 only (full validation, no API
+calls) and returns the fully-resolved-as-far-as-possible claim tree plus
+a human-readable summary ("will create 1 new Organization 'Bedford
+Institute of Oceanography' and 1 Person 'Jane Doe' referencing it"), so
+both the form and API clients can
+show a confirmation step before committing writes.
+
+---
+
+## 7. Authentication: MediaWiki OAuth
+
+Because any account on atlanticcommons.ca should be able to use the tool,
+and edits must be attributable to the real editing user (not a shared
+bot account), the service registers as an **OAuth 2.0 consumer** against
+the wiki's `Extension:OAuth`.
+
+### Flow
+
+1. User hits `GET /auth/login`.
+2. Service redirects to
+   `https://atlanticcommons.ca/w/rest.php/oauth2/authorize?response_type=code&client_id=...&redirect_uri=...`.
+3. User approves the grant on-wiki (first time only; MediaWiki remembers
+   subsequent approvals per consumer).
+4. Wiki redirects back to `GET /auth/callback?code=...`.
+5. Service exchanges the code for an access + refresh token at
+   `/w/rest.php/oauth2/access_token`.
+6. Service calls `/w/rest.php/oauth2/resource/profile` to learn the
+   username, and stores the token pair **server-side**, keyed by an
+   opaque session ID in an `httpOnly`, `Secure`, `SameSite=Lax` cookie
+   (via `express-session`, backed by an encrypted store — Redis in
+   production, in-memory for local dev).
+7. All subsequent Wikibase API calls for that session (including the
+   actual `wbeditentity`/`wbcreateclaim` writes) are made with that user's
+   access token in the `Authorization: Bearer` header, so edits land
+   under their own account with full attribution and their own edit
+   permissions/blocks respected by the wiki itself.
+8. Access tokens are refreshed transparently using the refresh token;
+   if refresh fails the user is bounced back to `/auth/login`.
+
+If the installation only has the older **OAuth 1.0a** extension enabled
+instead of OAuth 2.0, the same module swaps in a 1.0a three-legged flow
+(`initiate` → on-wiki authorize → `token`) using `oauth-1.0a` + request
+signing instead of bearer tokens; the rest of the app is agnostic to
+which flavor is in use since both resolve to "a signed HTTP client acting
+as user X," exposed as the same `WikibaseApiClient` interface.
+
+### Why not a shared bot account
+
+A single bot account would require every user to be pre-approved and
+would attribute all imports to one identity, losing per-user accountability
+and bypassing the wiki's own block/rights model. OAuth-per-user keeps
+Wikibase's own permissions and edit history authoritative.
+
+---
+
+## 8. API design
+
+All endpoints require an authenticated session (`401` otherwise) except
+schema listing, which is read-only metadata.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/schemas` | List available item schemas (id, label, description). |
+| `GET` | `/api/schemas/:id` | Full schema document. |
+| `GET` | `/api/schemas/:id/form` | Form-rendering config derived from the schema (input types, options, i18n labels) — lets non-HTML clients build their own UI. |
+| `GET` | `/api/search-items?q=&instanceOf=` | Proxy to `wbsearchentities`, for autocomplete on `wikibase-item` fields; `instanceOf` applies the schema's `allowedValues` hint. |
+| `POST` | `/api/items/preview` | Dry-run validate + resolve a payload; no writes. Returns resolved claim tree + any validation errors, keyed by JSON-pointer-ish path for field-level display. |
+| `POST` | `/api/items` | Validate, resolve, and create. Returns `{ created: [{ qid, labels }, ...], root: qid }`. |
+| `GET` | `/auth/login`, `/auth/callback`, `POST /auth/logout` | OAuth flow (§7). |
+| `GET` | `/api/me` | Current authenticated username, for the form's "logged in as" display. |
+
+### Request payload shape (`POST /api/items`)
+
+```jsonc
+{
+  "schema": "person",
+  "labels": { "en": "Jane Doe", "fr": "Jane Doe" },
+  "descriptions": { "en": "marine biologist" },
+  "properties": {
+    "P22": ["1990-05-12"],
+    "P15": ["Q31"],
+    "P40": ["https://orcid.org/0000-0001-2345-6789"],
+    "P18": [
+      { "id": "Q100" },
+      { "create": { "schema": "organization", "labels": { "en": "Fundy Research Co." }, "properties": { "P10": ["Q61"] } } }
+    ]
+  }
+}
+```
+
+Every property value is always an **array**, even for single-valued
+properties — this keeps the payload shape uniform between the form (which
+always supports "add another value") and the API, and matches
+Wikibase's own statement-group model.
+
+### Validation error response shape
+
+```jsonc
+{
+  "error": "validation_failed",
+  "fields": [
+    { "path": "properties.P22[0]", "message": "\"May 1990\" is not a recognized date." },
+    { "path": "properties.P40[0]", "message": "Could not extract an ORCID iD from that URL." }
+  ]
+}
+```
+
+---
+
+## 9. Web form
+
+The form is **server-rendered** (templating via `eta` or `ejs`) directly
+from the same schema JSON consumed by the API — there is no separate form
+definition to keep in sync.
+
+- For each schema property, the renderer picks a form control from the
+  parser's `formInputType` (text / select+autocomplete / date / number /
+  lat-lon pair / file-upload-or-URL / nested item-picker).
+- **Multi-value support**: every property field is wrapped in a repeating
+  group with an "+ Add another value" button. This is implemented with a
+  small vanilla-JS progressive-enhancement script (`public/js/repeatable-field.ts`
+  compiled to plain JS) that clones a `<template>` block; with JS
+  disabled, the form still renders one empty extra slot per property so
+  basic single/double-value entry still works without client scripting.
+- **Item-reference fields** (`wikibase-item`) render as an autocomplete
+  box (hitting `/api/search-items`) with a toggle to switch to "create
+  new" mode, which expands an inline mini-form generated from the
+  referenced `inlineSchema` — recursively, to whatever depth the schema
+  nests (in practice 1–2 levels for the planned schemas).
+- On submit, client-side JS serializes the whole form into the same JSON
+  shape `POST /api/items` expects and calls it via `fetch`, so the exact
+  same validation/resolution/preview code runs regardless of entry point.
+  (A no-JS fallback posts standard form-encoded data to the same route,
+  server-parsed into the equivalent JSON structure.)
+- A **preview step** (calling `/api/items/preview`) is shown before the
+  final "Create" button, listing every item that will be created
+  (including inline ones) so users aren't surprised by cascade creation.
+- CSRF protection via a per-session token embedded in the form and
+  checked on POST (double-submit cookie pattern, since sessions are
+  already cookie-based).
+
+---
+
+## 10. Tech stack & project layout
+
+- **Runtime**: Node.js (LTS), TypeScript, strict mode.
+- **Framework**: Express.
+- **Templating**: `eta` (lightweight, TS-friendly) for the server-rendered
+  form.
+- **OAuth**: a small internal client against MediaWiki's OAuth 2.0 REST
+  endpoints (no heavy framework dependency needed — just `fetch` + token
+  storage), falling back to `oauth-1.0a` if the wiki is on legacy OAuth.
+- **Session store**: `express-session` + `connect-redis` in production,
+  memory store in dev.
+- **Validation**: hand-rolled per-datatype parsers (§5) plus a lightweight
+  schema-shape validator (`zod`) for the item-schema JSON files themselves
+  and for top-level request shape (schema id present, labels object,
+  etc.) before datatype-level parsing kicks in.
+- **HTTP client to Wikibase**: native `fetch` (Node 18+), wrapped in
+  `WikibaseApiClient`.
+- **Testing**: `vitest` + `supertest` for route/integration tests; parser
+  unit tests per datatype with recorded fixture responses for property
+  metadata lookups (no live network calls in CI).
+
+```
+atlantic_commons_imports/
+├── src/
+│   ├── app.ts                     Express app wiring
+│   ├── server.ts                  entrypoint
+│   ├── config.ts                  env/config loading
+│   ├── auth/
+│   │   ├── oauthClient.ts
+│   │   ├── sessionStore.ts
+│   │   └── middleware.ts          requireAuth, attachUser
+│   ├── schema/
+│   │   ├── loadSchemas.ts
+│   │   ├── schemaTypes.ts
+│   │   └── schemas/*.json         item schema definitions
+│   ├── datatypes/
+│   │   ├── types.ts
+│   │   ├── registry.ts
+│   │   ├── string.ts
+│   │   ├── monolingualText.ts
+│   │   ├── externalId.ts
+│   │   ├── wikibaseItem.ts
+│   │   ├── wikibaseProperty.ts
+│   │   ├── quantity.ts
+│   │   ├── time.ts
+│   │   ├── globeCoordinate.ts
+│   │   ├── url.ts
+│   │   └── ... (one per remaining datatype)
+│   ├── resolver/
+│   │   ├── itemResolver.ts
+│   │   └── dependencyGraph.ts
+│   ├── wikibase/
+│   │   ├── apiClient.ts           wbeditentity, wbsearchentities, etc.
+│   │   └── propertyMetadata.ts    formatter URL / format-regex cache
+│   ├── routes/
+│   │   ├── api/
+│   │   │   ├── schemas.ts
+│   │   │   ├── items.ts
+│   │   │   └── search.ts
+│   │   ├── web/
+│   │   │   └── formRoutes.ts
+│   │   └── auth.ts
+│   └── views/
+│       ├── form.eta
+│       └── preview.eta
+├── public/
+│   └── js/repeatable-field.ts
+├── test/
+├── DESIGN.md
+├── package.json
+└── tsconfig.json
+```
+
+---
+
+## 11. Security considerations
+
+- **Token custody**: OAuth access/refresh tokens never reach the browser;
+  they live server-side keyed by session ID.
+- **SSRF guard on formatter URLs**: property metadata (including
+  formatter URLs) comes from the trusted wiki itself via the API, not from
+  user input, so there's no user-controlled URL fetching — the "URL →
+  ID" extraction is pure regex matching against a string, never an actual
+  HTTP request to the pasted URL.
+- **CSRF**: double-submit token on all state-changing form POSTs; the
+  JSON API additionally requires the session cookie (not bearer-token
+  accessible cross-site) plus a custom header (`X-Requested-With`) to
+  defeat simple CSRF via `<form>` POST to the JSON endpoint.
+- **Rate limiting**: per-session limits on `/api/items` creation to avoid
+  runaway scripted abuse by a compromised/misbehaving client.
+- **Input size limits**: cap payload depth/size for inline-creation trees
+  to prevent pathological nested-creation requests.
+- **Respect wiki permissions**: since writes are performed as the actual
+  OAuth user, Wikibase itself enforces blocks/rights — the service does
+  not need (and should not implement) its own authorization beyond "is
+  there a valid session."
+
+---
+
+## 12. Open questions
+
+- Should inline-created sub-items be tagged (e.g. an edit summary suffix
+  "via atlanticcommons-importer") for auditability? Recommended: yes,
+  via the `summary` parameter on every `wbeditentity` call.
+- Should the preview step be mandatory (no direct create without a
+  preview round-trip) for the API path, or opt-in via a `?skipPreview=true`
+  flag for trusted bulk-import scripts? Leaning towards opt-in skip,
+  default preview-recommended-but-not-enforced for the API, enforced for
+  the web form.
+- Multi-language label/description coverage per schema (`labelLanguages`)
+  — fixed list vs. letting users add arbitrary language codes in the
+  form. v1 ships with a fixed list per schema.
+
+---
+
+## 13. Future extensions
+
+- Qualifiers and references on statements.
+- Statement ranks (preferred/normal/deprecated).
+- Generating item schemas automatically from on-wiki EntitySchema (ShEx)
+  pages, so schema authors don't maintain two definitions.
+- Lexeme/Sense/Form support.
+- Batch/CSV import mode layered on top of the same resolver (one row per
+  item, same schema-driven validation).
+- Undo/"created in error" helper that walks a creation result and offers
+  one-click deletion requests (still performed as the user, respecting
+  their actual delete rights).
