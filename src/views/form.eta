@@ -1,21 +1,25 @@
 <!doctype html>
-<html lang="en">
+<html lang="<%= it.lang %>">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Create <%= it.schema.label %> — Atlantic Commons Item Importer</title>
+  <title><%= it.t('createItemTitle', { schema: it.schema.label }) %></title>
   <link rel="stylesheet" href="/css/form.css" />
 </head>
 <body>
-  <p><a href="/">&larr; All schemas</a></p>
-  <h1>Create a new "<%= it.schema.label %>" item</h1>
+  <nav class="lang-switch">
+    <a href="<%= it.currentPath %>?lang=en"<% if (it.lang === 'en') { %> class="active"<% } %>>EN</a>
+    <a href="<%= it.currentPath %>?lang=fr-ca"<% if (it.lang === 'fr-ca') { %> class="active"<% } %>>FR</a>
+  </nav>
+  <p><a href="/"><%= it.t('backToAllSchemas') %></a></p>
+  <h1><%= it.t('createItemHeading', { schema: it.schema.label }) %></h1>
   <p class="hint"><%= it.schema.description %></p>
 
   <form id="item-form" method="post" action="/items/new/<%= it.schema.id %>" data-schema-id="<%= it.schema.id %>">
     <input type="hidden" name="_csrf" value="<%= it.csrfToken %>" />
 
     <fieldset>
-      <legend>Labels</legend>
+      <legend><%= it.t('labelsLegend') %></legend>
       <% it.schema.labelLanguages.forEach(function(lang){ %>
       <label>
         <%= lang %>
@@ -25,7 +29,7 @@
     </fieldset>
 
     <fieldset>
-      <legend>Descriptions</legend>
+      <legend><%= it.t('descriptionsLegend') %></legend>
       <% it.schema.labelLanguages.forEach(function(lang){ %>
       <label>
         <%= lang %>
@@ -37,7 +41,7 @@
     <% it.fields.forEach(function(field){ %>
     <fieldset data-pid="<%= field.pid %>" data-repeatable="<%= field.repeatable ? '1' : '0' %>">
       <legend>
-        <%= field.labels.en %><% if (field.labels['fr-ca']) { %> / <%= field.labels['fr-ca'] %><% } %>
+        <%= field.labels[it.lang] || field.labels.en %>
         (<%= field.pid %>)<% if (field.cardinality.min > 0) { %> *<% } %>
       </legend>
 
@@ -60,23 +64,22 @@
         <template data-pid="<%= field.pid %>">
           <div class="value-row">
             <input type="text" name="properties[<%= field.pid %>][]" />
-            <button type="button" class="remove-value-btn">Remove</button>
+            <button type="button" class="remove-value-btn"><%= it.t('removeValue') %></button>
           </div>
         </template>
-        <button type="button" class="add-value-btn" data-pid="<%= field.pid %>">+ Add another value</button>
+        <button type="button" class="add-value-btn" data-pid="<%= field.pid %>"><%= it.t('addAnotherValue') %></button>
       <% } %>
 
       <div class="hint">
-        datatype: <%= field.datatype %>
+        <%= it.t('datatypeLabel') %> <%= field.datatype %>
         <% if (!field.hasParser) { %>
-          — no dedicated parser registered yet for this datatype; accepting plain text
-          (e.g. a QID such as "Q100" for a wikibase-item reference).
+          <%= it.t('noParserHint') %>
         <% } %>
       </div>
     </fieldset>
     <% }); %>
 
-    <button type="submit">Create item</button>
+    <button type="submit"><%= it.t('createItemButton') %></button>
   </form>
 
   <script src="/js/repeatable-field.js" defer></script>

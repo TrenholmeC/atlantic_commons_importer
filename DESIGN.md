@@ -38,7 +38,7 @@ pipeline — the form is a UI over the API, not a separate code path.
 ### Non-goals (v1)
 
 - Editing or deleting existing items (create-only).
-- Qualifiers and references on statements (see §15, Future Extensions).
+- Qualifiers and references on statements (see §13, Future Extensions).
 - Lexeme/Sense/Form entities (items only).
 - A SPA/client framework — the form is server-rendered with progressive
   enhancement; see §10.
@@ -114,7 +114,7 @@ Core modules:
 An item schema is a JSON document describing one "shape" of item. It is NOT
 a ShEx EntitySchema (the `M`-prefixed pages on-wiki) — it's a simpler,
 form/API-oriented descriptor purpose-built for this tool. A future
-extension could *generate* one from an EntitySchema (see §15).
+extension could *generate* one from an EntitySchema (see §13).
 
 ```jsonc
 // schemas/person.json
@@ -675,6 +675,25 @@ definition to keep in sync.
   to "create new" mode, once the `wikibase-item` datatype parser exists;
   until then they render as the plain-text fallback above (e.g. type a
   bare QID like `Q100`).
+- **UI language switcher (English / Canadian French)**: distinct from a
+  schema's `labelLanguages` (which languages the *item being created* gets
+  a label/description in) and from a property's bilingual `labels` in
+  `properties.json` (DESIGN.md §4) — this is which language the form's
+  own fixed chrome (headings, button text, legends, error/result
+  messages) renders in. A `?lang=en`/`?lang=fr-ca` query param on any
+  form route is read by `resolveUiLang()`, persisted into
+  `req.session.uiLang` so it sticks across navigation without needing to
+  be repeated on every link, and defaults to English otherwise. Every
+  route passes the resolved language plus a bound `t(key, vars?)`
+  translator (`src/i18n/translations.ts`) into its template. The one
+  piece of *data* this also affects (not just chrome) is each property's
+  displayed label in the form: it shows `labels[lang] ?? labels.en` for
+  the active language — e.g. switching to `fr-ca` turns "performer
+  (P26)" into "interprète (P26)" — rather than always showing both
+  languages at once. A small `.lang-switch` nav (EN / FR links back to
+  the current page with the other `?lang=`) appears on every rendered
+  page. Schema-level `label`/`description` (e.g. "Song") are not
+  bilingual yet and are unaffected by this switch — see §13.
 - On submit, a second progressive-enhancement script
   (`public/js/form-submit.js`) intercepts the form, serializes it into the
   same JSON shape `POST /api/items` expects (§8 — bracket-notation field
@@ -686,7 +705,7 @@ definition to keep in sync.
   Node's native `fetch`) to this same app's `POST /api/items` — it does
   not reimplement that route's logic.
 - A **preview step** (calling `/api/items/preview`) is planned but not yet
-  wired into the form; see §12/§15. Today the form goes straight to
+  wired into the form; see §12/§13. Today the form goes straight to
   create.
 - **CSRF protection**: a random token is stored in the existing
   session (`req.session.csrfToken` — sessions are already cookie-backed
@@ -846,3 +865,7 @@ atlantic_commons_imports/
 - Undo/"created in error" helper that walks a creation result and offers
   one-click deletion requests (still performed as the user, respecting
   their actual delete rights).
+- Bilingual (`en`/`fr-ca`) `label`/`description` on `ItemSchema` itself,
+  mirroring what `properties.json` already does for property labels (§4)
+  — so a schema's own display name (e.g. "Song"/"Chanson") follows the
+  UI language switcher (§9) too, instead of staying English-only.

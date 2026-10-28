@@ -57,6 +57,40 @@ describe('web form routes', () => {
     expect(res.text).toContain('/items/new/song');
   });
 
+  it('defaults to English chrome text with no ?lang and no prior session', async () => {
+    const { app } = buildTestApp();
+    const res = await request(app).get('/items/new/song');
+    expect(res.text).toContain('<html lang="en">');
+    expect(res.text).toContain('Labels</legend>');
+    expect(res.text).not.toContain('Libellés');
+    // Property label follows the active UI language (en here, falling back
+    // to labels.en), not the always-bilingual "performer / interprète" form
+    // from before this feature existed.
+    expect(res.text).toContain('performer');
+    expect(res.text).not.toContain('interprète');
+  });
+
+  it('switches chrome text and property labels to Canadian French via ?lang=fr-ca', async () => {
+    const { app } = buildTestApp();
+    const res = await request(app).get('/items/new/song?lang=fr-ca');
+    expect(res.text).toContain('<html lang="fr-ca">');
+    expect(res.text).toContain('Libellés</legend>');
+    expect(res.text).toContain('Créer l&#39;élément');
+    expect(res.text).toContain('interprète');
+    expect(res.text).not.toContain('performer');
+  });
+
+  it('persists the chosen UI language across requests via the session, without repeating ?lang', async () => {
+    const { app } = buildTestApp();
+    const agent = request.agent(app);
+
+    await agent.get('/items/new/song?lang=fr-ca');
+    const res = await agent.get('/items/new/song');
+
+    expect(res.text).toContain('<html lang="fr-ca">');
+    expect(res.text).toContain('interprète');
+  });
+
   it('renders the form for a known schema with a single input for max=1 properties', async () => {
     const { app } = buildTestApp();
     const res = await request(app).get('/items/new/song');

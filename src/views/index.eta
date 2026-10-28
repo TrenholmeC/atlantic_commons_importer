@@ -1,14 +1,18 @@
 <!doctype html>
-<html lang="en">
+<html lang="<%= it.lang %>">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Atlantic Commons Item Importer</title>
+  <title><%= it.t('siteTitle') %></title>
   <link rel="stylesheet" href="/css/form.css" />
 </head>
 <body>
-  <h1>Atlantic Commons Item Importer</h1>
-  <p>Choose an item schema to create a new item on atlanticcommons.ca:</p>
+  <nav class="lang-switch">
+    <a href="<%= it.currentPath %>?lang=en"<% if (it.lang === 'en') { %> class="active"<% } %>>EN</a>
+    <a href="<%= it.currentPath %>?lang=fr-ca"<% if (it.lang === 'fr-ca') { %> class="active"<% } %>>FR</a>
+  </nav>
+  <h1><%= it.t('siteTitle') %></h1>
+  <p><%= it.t('chooseSchemaIntro') %></p>
   <ul class="schema-list">
     <% it.schemas.forEach(function(schema){ %>
     <li>

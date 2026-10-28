@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import 'express-session';
 import { Eta } from 'eta';
 import type { SchemaRegistry } from '../../schema/loadSchemas';
@@ -8,15 +8,32 @@ import type { PropertySpec } from '../../schema/schemaTypes';
 import { parserRegistry } from '../../datatypes/registry';
 import type { DatatypeParser } from '../../datatypes/types';
 import { buildItemPayload, type FormSubmission } from './formPayload';
+import { isUiLang, translator, type UiLang } from '../../i18n/translations';
 
-// Additive module augmentation: the form router stores a CSRF token in the
-// existing express-session (sessions are already cookie-backed per
-// DESIGN.md §7/§11), so it needs one extra field on SessionData. This does
-// not touch any other module's use of the session.
+// Additive module augmentation: the form router stores a CSRF token and the
+// chosen UI language in the existing express-session (sessions are already
+// cookie-backed per DESIGN.md §7/§11), so it needs two extra fields on
+// SessionData. This does not touch any other module's use of the session.
 declare module 'express-session' {
   interface SessionData {
     csrfToken?: string;
+    uiLang?: UiLang;
   }
+}
+
+/**
+ * The UI language (English/Canadian French — DESIGN.md §9) is a `?lang=`
+ * query param on any form route, persisted into the session so it sticks
+ * across navigation without needing to be repeated on every link. Falls
+ * back to English when neither is set.
+ */
+function resolveUiLang(req: Request): UiLang {
+  const queryLang = req.query.lang;
+  if (isUiLang(queryLang)) {
+    req.session.uiLang = queryLang;
+    return queryLang;
+  }
+  return req.session.uiLang ?? 'en';
 }
 
 const eta = new Eta({
@@ -76,34 +93,53 @@ function ensureCsrfToken(session: Express.Request['session']): string {
 export function createFormRouter(registry: SchemaRegistry): Router {
   const router = Router();
 
-  router.get('/', (_req, res) => {
+  router.get('/', (req, res) => {
+    const lang = resolveUiLang(req);
     const schemas = registry.list().map(({ id, label, description }) => ({ id, label, description }));
-    res.type('html').send(eta.render('index', { schemas }));
+    res.type('html').send(eta.render('index', { schemas, lang, t: translator(lang), currentPath: req.path }));
   });
 
   router.get('/items/new/:schemaId', (req, res) => {
+    const lang = resolveUiLang(req);
+    const t = translator(lang);
     const schema = registry.get(req.params.schemaId);
     if (!schema) {
       res
         .status(404)
         .type('html')
-        .send(eta.render('error', { message: `Unknown schema "${req.params.schemaId}".` }));
+        .send(
+          eta.render('error', {
+            message: t('unknownSchema', { id: req.params.schemaId }),
+            lang,
+            t,
+            currentPath: req.path,
+          }),
+        );
       return;
     }
 
     const csrfToken = ensureCsrfToken(req.session);
     const fields = schema.properties.map(toRenderedField);
 
-    res.type('html').send(eta.render('form', { schema, fields, csrfToken }));
+    res.type('html').send(eta.render('form', { schema, fields, csrfToken, lang, t, currentPath: req.path }));
   });
 
   router.post('/items/new/:schemaId', async (req, res) => {
+    const lang = resolveUiLang(req);
+    const t = translator(lang);
     const schema = registry.get(req.params.schemaId);
     if (!schema) {
       res
         .status(404)
         .type('html')
-        .send(eta.render('error', { message: `Unknown schema "${req.params.schemaId}".` }));
+        .send(
+          eta.render('error', {
+            message: t('unknownSchema', { id: req.params.schemaId }),
+            lang,
+            t,
+            currentPath: req.path,
+          }),
+        );
       return;
     }
 
@@ -112,7 +148,7 @@ export function createFormRouter(registry: SchemaRegistry): Router {
       res
         .status(403)
         .type('html')
-        .send(eta.render('error', { message: 'Invalid or missing CSRF token. Please reload the form and try again.' }));
+        .send(eta.render('error', { message: t('invalidCsrf'), lang, t, currentPath: req.path }));
       return;
     }
 
@@ -144,6 +180,9 @@ export function createFormRouter(registry: SchemaRegistry): Router {
           status: apiRes.status,
           body: JSON.stringify(body, null, 2),
           payload: JSON.stringify(payload, null, 2),
+          lang,
+          t,
+          currentPath: req.path,
         }),
       );
     } catch (err) {
@@ -153,6 +192,9 @@ export function createFormRouter(registry: SchemaRegistry): Router {
           status: 502,
           body: err instanceof Error ? err.message : String(err),
           payload: JSON.stringify(payload, null, 2),
+          lang,
+          t,
+          currentPath: req.path,
         }),
       );
     }

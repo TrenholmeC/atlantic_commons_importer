@@ -1,20 +1,24 @@
 <!doctype html>
-<html lang="en">
+<html lang="<%= it.lang %>">
 <head>
   <meta charset="utf-8" />
-  <title>Submission result — Atlantic Commons Item Importer</title>
+  <title><%= it.t('resultPageTitle') %></title>
   <link rel="stylesheet" href="/css/form.css" />
 </head>
 <body>
-  <p><a href="/">&larr; All schemas</a></p>
+  <nav class="lang-switch">
+    <a href="<%= it.currentPath %>?lang=en"<% if (it.lang === 'en') { %> class="active"<% } %>>EN</a>
+    <a href="<%= it.currentPath %>?lang=fr-ca"<% if (it.lang === 'fr-ca') { %> class="active"<% } %>>FR</a>
+  </nav>
+  <p><a href="/"><%= it.t('backToAllSchemas') %></a></p>
   <h1 class="<%= it.ok ? 'ok' : 'error' %>">
-    <%= it.ok ? 'Submitted' : 'Submission failed' %> (HTTP <%= it.status %>)
+    <%= it.ok ? it.t('submitted') : it.t('submissionFailed') %> (HTTP <%= it.status %>)
   </h1>
 
-  <h2>Payload sent to /api/items</h2>
+  <h2><%= it.t('payloadHeading') %></h2>
   <pre><%= it.payload %></pre>
 
-  <h2>Response from /api/items</h2>
+  <h2><%= it.t('responseHeading') %></h2>
   <pre><%= it.body %></pre>
 </body>
 </html>

@@ -1,13 +1,17 @@
 <!doctype html>
-<html lang="en">
+<html lang="<%= it.lang %>">
 <head>
   <meta charset="utf-8" />
-  <title>Error — Atlantic Commons Item Importer</title>
+  <title><%= it.t('errorPageTitle') %></title>
   <link rel="stylesheet" href="/css/form.css" />
 </head>
 <body>
-  <p><a href="/">&larr; All schemas</a></p>
-  <h1 class="error">Error</h1>
+  <nav class="lang-switch">
+    <a href="<%= it.currentPath %>?lang=en"<% if (it.lang === 'en') { %> class="active"<% } %>>EN</a>
+    <a href="<%= it.currentPath %>?lang=fr-ca"<% if (it.lang === 'fr-ca') { %> class="active"<% } %>>FR</a>
+  </nav>
+  <p><a href="/"><%= it.t('backToAllSchemas') %></a></p>
+  <h1 class="error"><%= it.t('errorHeading') %></h1>
   <p><%= it.message %></p>
 </body>
 </html>
