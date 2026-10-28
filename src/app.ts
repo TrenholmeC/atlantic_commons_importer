@@ -2,6 +2,7 @@ import express, { type Express } from 'express';
 import session from 'express-session';
 import { config } from './config';
 import { createApiRouter } from './routes/api';
+import { createAuthRouter } from './routes/auth';
 
 export function createApp(): Express {
   const app = express();
@@ -26,6 +27,7 @@ export function createApp(): Express {
   });
 
   app.use('/api', createApiRouter());
+  app.use('/auth', createAuthRouter());
 
   return app;
 }

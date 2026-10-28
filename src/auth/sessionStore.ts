@@ -15,6 +15,8 @@ declare module 'express-session' {
     oauth?: OAuthSessionData;
     /** Double-submit CSRF token for the web form (DESIGN.md §9/§11); typed here for reuse. */
     csrfToken?: string;
+    /** `state` sent to /auth/login's authorize redirect, checked on /auth/callback. */
+    oauthState?: string;
   }
 }
 
