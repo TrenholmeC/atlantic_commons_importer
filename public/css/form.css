@@ -83,6 +83,21 @@ label {
   cursor: pointer;
 }
 
+.qualifiers {
+  margin-top: 0.75rem;
+  margin-left: 1rem;
+  background: #fafafa;
+}
+
+.qualifier-group {
+  margin-bottom: 0.75rem;
+  font-size: 0.95em;
+}
+
+.qualifier-group legend {
+  font-weight: 500;
+}
+
 .schema-list {
   list-style: none;
   padding: 0;

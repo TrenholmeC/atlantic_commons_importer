@@ -33,6 +33,7 @@ const strings = {
   removeValue: { en: 'Remove', 'fr-ca': 'Supprimer' },
   createItemButton: { en: 'Create item', 'fr-ca': "Créer l'élément" },
   datatypeLabel: { en: 'datatype:', 'fr-ca': 'type de données :' },
+  qualifiersLegend: { en: 'Qualifiers', 'fr-ca': 'Qualificatifs' },
   noParserHint: {
     en: '— no dedicated parser registered yet for this datatype; accepting plain text (e.g. a QID such as "Q100" for a wikibase-item reference).',
     'fr-ca':

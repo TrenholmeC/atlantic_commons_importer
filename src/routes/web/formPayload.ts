@@ -12,6 +12,12 @@ import type { ItemSchema } from '../../schema/schemaTypes';
  *   { labels: { en: 'Jane' }, descriptions: { en: '...' },
  *     properties: { P33: ['Q1', 'Q2'] } }
  *
+ * For a qualified property's value (`properties[P33][0][value]=Q1` +
+ * `properties[P33][0][qualifiers][P45][]=Q2`), `qs` produces an array of
+ * wrapper objects instead of an array of bare strings:
+ *
+ *   { properties: { P33: [{ value: 'Q1', qualifiers: { P45: ['Q2'] } }] } }
+ *
  * This is also the shape the client-side enhancement script
  * (`public/js/form-submit.js`) builds by hand before `fetch`-ing
  * `/api/items` directly, so this type/function is shared vocabulary
@@ -32,19 +38,60 @@ export interface ItemPayload {
   properties: Record<string, unknown[]>;
 }
 
-/**
- * Normalizes a raw form field value (which may be `undefined`, a single
- * string, or an array of strings depending on how many slots were filled
- * in) into a trimmed, non-empty-only array. Non-string values (e.g. an
- * inline-object a future `wikibase-item` picker might submit) pass through
- * untouched.
- */
+function isWrapperObject(value: unknown): value is { value?: unknown; qualifiers?: unknown } {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && 'qualifiers' in value;
+}
+
+/** Trims strings, drops blank entries; non-strings (e.g. a future wikibase-item picker's `{id}`) pass through untouched. */
 function normalizeValues(raw: unknown): unknown[] {
   if (raw === undefined || raw === null) return [];
   const arr = Array.isArray(raw) ? raw : [raw];
   return arr
     .filter((v) => !(typeof v === 'string' && v.trim().length === 0))
     .map((v) => (typeof v === 'string' ? v.trim() : v));
+}
+
+/**
+ * Normalizes a property's raw value array, same as `normalizeValues`, but
+ * also recognizes the qualified-value wrapper `{ value, qualifiers }` the
+ * form submits for a qualified property's value (DESIGN.md §4/§6 — detected
+ * the same way the resolver does, by the presence of a `qualifiers` key):
+ * trims/drops the wrapped `value` the same way a bare one would be, and
+ * normalizes each declared qualifier's own array of values with the same
+ * rule. A qualifier whose values all end up blank is dropped; a wrapper
+ * whose qualifiers all end up empty collapses to a bare value — both
+ * degrade a qualified-but-empty submission into exactly what an unqualified
+ * one would have produced, rather than leaving redundant empty structure.
+ */
+function normalizePropertyValues(raw: unknown): unknown[] {
+  if (raw === undefined || raw === null) return [];
+  const arr = Array.isArray(raw) ? raw : [raw];
+  const out: unknown[] = [];
+  for (const entry of arr) {
+    if (!isWrapperObject(entry)) {
+      if (typeof entry === 'string') {
+        const trimmed = entry.trim();
+        if (trimmed.length > 0) out.push(trimmed);
+      } else {
+        out.push(entry);
+      }
+      continue;
+    }
+
+    const value = typeof entry.value === 'string' ? entry.value.trim() : entry.value;
+    if (typeof value === 'string' && value.length === 0) continue;
+
+    const qualifiers: Record<string, unknown[]> = {};
+    if (entry.qualifiers !== null && typeof entry.qualifiers === 'object') {
+      for (const [qpid, qraw] of Object.entries(entry.qualifiers as Record<string, unknown>)) {
+        const cleaned = normalizeValues(qraw);
+        if (cleaned.length > 0) qualifiers[qpid] = cleaned;
+      }
+    }
+
+    out.push(Object.keys(qualifiers).length > 0 ? { value, qualifiers } : value);
+  }
+  return out;
 }
 
 function normalizeLangMap(raw: unknown, languages: readonly string[]): Record<string, string> {
@@ -65,7 +112,8 @@ function normalizeLangMap(raw: unknown, languages: readonly string[]): Record<st
  * shape `POST /api/items` expects (DESIGN.md §8). Every property's value
  * is always an array, even when the schema caps it at a single value, and
  * empty/whitespace-only slots (left over from unfilled "add another value"
- * slots or the no-JS fallback's extra blank slot) are dropped.
+ * slots or the no-JS fallback's extra blank slot) are dropped — including
+ * blank slots nested inside a qualified value's `qualifiers` object.
  *
  * This function does not validate cardinality or datatype-specific shape
  * — that's the resolver/datatype-parser's job on the `/api/items` side.
@@ -77,7 +125,7 @@ export function buildItemPayload(schema: ItemSchema, submission: FormSubmission)
   const properties: Record<string, unknown[]> = {};
   const rawProperties = submission.properties ?? {};
   for (const prop of schema.properties) {
-    properties[prop.pid] = normalizeValues((rawProperties as Record<string, unknown>)[prop.pid]);
+    properties[prop.pid] = normalizePropertyValues((rawProperties as Record<string, unknown>)[prop.pid]);
   }
 
   return { schema: schema.id, labels, descriptions, properties };

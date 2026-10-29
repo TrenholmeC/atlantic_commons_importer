@@ -52,9 +52,9 @@ definition to keep in sync.
 - A **preview step** (calling `/api/items/preview`) is planned but not yet
   wired into the form; see DESIGN.md §12/§13. Today the form goes
   straight to create.
-- **Qualifiers** (`docs/schema-format.md`) have no form UI yet at all —
-  the form can only submit a bare value per property, never the
-  `{ value, qualifiers }` wrapper; see DESIGN.md §13.
+- **Qualifiers** (`docs/schema-format.md`) get a nested sub-form — but
+  only for a property capped at one value (`cardinality.max === 1`); see
+  "Qualifiers" below for why, and the field-naming convention it uses.
 
 ## Field naming convention
 
@@ -80,6 +80,79 @@ bracket notation back out of a `FormData` by hand (it can't import the
 server's TypeScript), so the two implementations are intentionally
 parallel. If the convention ever changes, update both.
 
+## Qualifiers
+
+A property that declares `qualifiers` (`docs/schema-format.md`) and is
+capped at one value (`cardinality.max === 1`) renders a nested qualifier
+sub-form inside its fieldset, and switches its own field naming from the
+plain `properties[PID][]` above to an indexed, wrapper-shaped form:
+
+```
+properties[P33][0][value]                 -> req.body.properties.P33[0].value              (string)
+properties[P33][0][qualifiers][P45][]     -> req.body.properties.P33[0].qualifiers.P45      (string[])
+```
+
+The literal `[0]` is a fixed index, not a counter — it exists purely so
+`qs` (server-side) builds an array-of-one-object rather than a bare
+array-of-strings for `properties.P33`, matching the `{ value, qualifiers
+}` wrapper the resolver expects (DESIGN.md §4/§6) for any value that
+carries qualifiers. Each qualifier's *own* values still use the plain
+flat `[]` notation nested under that fixed index, so a qualifier that is
+itself repeatable (e.g. `P45` "instrument", cardinality `{min: 0, max:
+null}`) reuses the exact same `public/js/repeatable-field.js` clone-a-
+`<template>` mechanism as any other repeatable field — no changes were
+needed there. Each qualifier's own repeat-group/template/add-button is
+namespaced as `<mainPid>-q-<qualifierPid>` (e.g. `P33-q-P45`) rather than
+just `<qualifierPid>`, so it can't collide with some other top-level
+property that happens to share the same PID.
+
+### Why not repeatable *and* qualified properties too
+
+Supporting a property that is both repeatable and qualified would need
+each value's own index to vary (`[0]`, `[1]`, ...) as more values are
+added via "+ Add another value" — which means the *outer* add-value
+click would need to mint a fresh index and substitute it into a cloned
+block's attribute names, not just clone a static `<template>` verbatim
+the way `repeatable-field.js` does today. That's a meaningfully bigger
+change for a combination no bundled schema currently needs (the one
+qualified property, `song`'s `P33`, is itself non-repeatable) — see
+DESIGN.md §13. A repeatable-and-qualified property today simply renders
+without qualifier inputs, exactly as if it declared none (`toRenderedField()`
+only populates `qualifierFields` when the property itself isn't
+repeatable).
+
+### Cleaning a qualified value (`normalizePropertyValues`)
+
+`formPayload.ts`'s `buildItemPayload()` (and `form-submit.js`'s JS
+mirror) recognize the wrapper the same way the resolver does — a plain
+object with a `qualifiers` key — wherever it shows up in a property's
+value array, regardless of whether the schema happens to declare
+qualifiers for that PID:
+
+- The wrapped `value` is trimmed the same way a bare value would be; if
+  it ends up blank, the **whole entry** is dropped (same as a blank bare
+  value today).
+- Each qualifier's own array of raw values is cleaned with the exact same
+  `normalizeValues()` used for ordinary properties (trim, drop blanks);
+  a qualifier pid left with zero values after cleaning is omitted from
+  the qualifiers object entirely, rather than submitted as an empty
+  array.
+- If every qualifier ends up omitted this way, the entry collapses back
+  down to a bare value (`"Q100"`, not `{ value: "Q100", qualifiers: {}
+  }`) — a qualified field with nothing filled in for its qualifiers
+  degrades to exactly what submitting it as an unqualified field would
+  have produced.
+
+`form-submit.js` additionally needs an `arrayifyNumericKeys()` pass that
+`formPayload.ts` doesn't: `qs` (server-side) already treats a purely-
+numeric bracket segment like `[0]` as an array index, but the browser
+script's own hand-rolled `setNested()` builds a plain object keyed `"0"`
+for every segment regardless — so a post-processing pass walks the whole
+parsed object afterward and promotes any `{"0": ..., "1": ...}` run of
+consecutive numeric keys into a real array, to match `qs`'s behavior
+exactly before the rest of the payload-building logic (shared with the
+server path, conceptually) runs.
+
 ## Payload building (`src/routes/web/formPayload.ts`)
 
 `buildItemPayload(schema, submission)` is a pure function — no Express
@@ -99,6 +172,8 @@ without spinning up an app. It:
   `wikibase-item` picker might submit a structured `{id: "Q1"}` or
   `{create: {...}}` object instead of a bare string once that parser
   exists.
+- Recognizes and cleans the `{ value, qualifiers }` wrapper for a
+  qualified value — see "Qualifiers" above.
 
 It does **not** validate cardinality, datatype shape, or anything else
 semantic — that's `/api/items`'s job (a different module).
@@ -190,12 +265,21 @@ since it never goes through `/items/new/:schemaId` at all.
 
 - `src/routes/web/formPayload.test.ts` — unit tests for the pure
   payload-building function (valid input, single-vs-multi normalization,
-  empty-slot dropping, missing properties, non-string passthrough).
+  empty-slot dropping, missing properties, non-string passthrough, and
+  the qualified-value wrapper: trimming, blank-qualifier omission,
+  collapsing to a bare value, dropping a blank-valued entry even with
+  qualifiers filled in).
 - `test/webForm.test.ts` — supertest integration tests for `GET /`,
   `GET /items/new/:schemaId` (including asserting the right branch —
-  single input vs. repeating group — renders per property), the 404 case,
-  the CSRF-rejection case, the language-switch behavior (Accept-Language
-  header, `window.__I18N__`/`data-lang` markup), and a full no-JS `POST`
-  round trip.
+  single input vs. repeating group — renders per property, and the
+  nested qualifier fieldset/field-naming for a qualified property), the
+  404 case, the CSRF-rejection case, the language-switch behavior
+  (Accept-Language header, `window.__I18N__`/`data-lang` markup), and
+  full no-JS `POST` round trips (including one submitting qualifier
+  values and asserting the forwarded `{ value, qualifiers }` wrapper).
 - Manually verified by booting `npm run dev` and `curl`-ing the live
-  routes, the static JS/CSS assets, and full no-JS `POST` round trips.
+  routes, the static JS/CSS assets, the rendered qualifier markup, and a
+  full no-JS `POST` round trip carrying qualifier values all the way
+  through the real resolver to a live (rejected, since the qualifier PID
+  used in testing isn't a real property on the configured wiki)
+  `wbeditentity` call.

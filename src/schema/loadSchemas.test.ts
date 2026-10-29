@@ -46,8 +46,8 @@ describe('loadSchemas', () => {
 
   it('enriches a property\'s qualifiers with datatype and labels too', () => {
     const schemas = loadSchemas(path.join(__dirname, 'schemas'));
-    const performer = schemas.get('song')?.properties.find((prop) => prop.pid === 'P26');
-    expect(performer?.qualifiers).toEqual([
+    const partOf = schemas.get('song')?.properties.find((prop) => prop.pid === 'P33');
+    expect(partOf?.qualifiers).toEqual([
       {
         pid: 'P45',
         datatype: 'wikibase-item',

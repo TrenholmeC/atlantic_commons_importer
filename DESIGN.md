@@ -226,10 +226,14 @@ controls follow each property's datatype parser (falling back to plain
 text if none is registered yet); multi-value fields are driven by
 `cardinality` (single input vs. a repeating `<template>` group);
 submission is progressively enhanced via `fetch`; CSRF uses the existing
-session cookie as the double-submit pair's server half. A client-side
-English/Canadian French language switcher stores its preference in the
-browser's `localStorage`, falling back to the browser's own language —
-see §13 for what it doesn't cover yet (schema-level names, qualifiers).
+session cookie as the double-submit pair's server half. A non-repeatable
+property that declares qualifiers (§4) renders a nested qualifier
+sub-form and submits the `{ value, qualifiers }` wrapper — see §13 for
+the one combination that still falls back to a bare value (a repeatable
+*and* qualified property). A client-side English/Canadian French
+language switcher stores its preference in the browser's `localStorage`,
+falling back to the browser's own language — see §13 for what else it
+doesn't cover yet (schema-level names).
 
 See `docs/web-form.md` for routes, rendering rules, the field-naming
 convention, the i18n mechanism, and testing strategy.
@@ -294,8 +298,11 @@ tree.
 - References on statements (qualifiers are supported — §4/§6 — references
   are not yet).
 - Statement ranks other than `normal` (preferred/deprecated).
-- Qualifier support in the web form — today qualifiers are API/schema-only
-  (§4/§6); the form has no UI yet for attaching a qualifier to a value.
+- Qualifier support in the web form for a property that is **both**
+  repeatable and qualified — today the form only renders the
+  `{ value, qualifiers }` sub-form for a property capped at one value
+  (§9); a repeatable-and-qualified property still renders, just without
+  qualifier inputs, as if it declared none.
 - Inline item creation (`{ create: {...} }`) and `$ref` for *qualifier*
   values — deliberately out of scope for qualifiers in v1 to avoid
   pulling qualifier values into the dependency graph (§6); only plain

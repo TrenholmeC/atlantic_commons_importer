@@ -49,6 +49,38 @@
     }
   }
 
+  // qs (used server-side for the no-JS path) treats a purely-numeric
+  // bracket segment as an array index, e.g. "properties[P33][0][value]"
+  // parses to properties.P33 being an array, not an object keyed "0". Our
+  // own setNested builds plain objects for every segment, so this walks
+  // the result afterward and promotes any {"0": ..., "1": ...} run of
+  // consecutive numeric keys into a real array, to match qs exactly (see
+  // docs/web-form.md — the two implementations are intentionally parallel).
+  function arrayifyNumericKeys(value) {
+    if (Array.isArray(value)) {
+      return value.map(arrayifyNumericKeys);
+    }
+    if (value && typeof value === 'object') {
+      var keys = Object.keys(value);
+      var isIndexSequence =
+        keys.length > 0 &&
+        keys.every(function (k, i) {
+          return k === String(i);
+        });
+      if (isIndexSequence) {
+        return keys.map(function (k) {
+          return arrayifyNumericKeys(value[k]);
+        });
+      }
+      var out = {};
+      keys.forEach(function (k) {
+        out[k] = arrayifyNumericKeys(value[k]);
+      });
+      return out;
+    }
+    return value;
+  }
+
   function formDataToObject(formData) {
     var obj = {};
     formData.forEach(function (value, key) {
@@ -56,7 +88,7 @@
       var parsed = parseKey(key);
       setNested(obj, parsed.segments, parsed.isArray, typeof value === 'string' ? value : value.name);
     });
-    return obj;
+    return arrayifyNumericKeys(obj);
   }
 
   function normalizeValues(raw) {
@@ -69,6 +101,46 @@
       .map(function (v) {
         return typeof v === 'string' ? v.trim() : v;
       });
+  }
+
+  function isWrapperObject(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value) && 'qualifiers' in value;
+  }
+
+  // Mirrors formPayload.ts's normalizePropertyValues(): recognizes the
+  // qualified-value wrapper { value, qualifiers } (DESIGN.md §4/§6),
+  // cleaning the wrapped value and each qualifier's own values the same
+  // way a bare value would be, and collapsing to a bare value if every
+  // qualifier ends up empty.
+  function normalizePropertyValues(raw) {
+    if (raw === undefined || raw === null) return [];
+    var arr = Array.isArray(raw) ? raw : [raw];
+    var out = [];
+    arr.forEach(function (entry) {
+      if (!isWrapperObject(entry)) {
+        if (typeof entry === 'string') {
+          var trimmed = entry.trim();
+          if (trimmed.length > 0) out.push(trimmed);
+        } else {
+          out.push(entry);
+        }
+        return;
+      }
+
+      var value = typeof entry.value === 'string' ? entry.value.trim() : entry.value;
+      if (typeof value === 'string' && value.length === 0) return;
+
+      var qualifiers = {};
+      if (entry.qualifiers && typeof entry.qualifiers === 'object') {
+        Object.keys(entry.qualifiers).forEach(function (qpid) {
+          var cleaned = normalizeValues(entry.qualifiers[qpid]);
+          if (cleaned.length > 0) qualifiers[qpid] = cleaned;
+        });
+      }
+
+      out.push(Object.keys(qualifiers).length > 0 ? { value: value, qualifiers: qualifiers } : value);
+    });
+    return out;
   }
 
   function normalizeLangMap(raw) {
@@ -92,7 +164,7 @@
     };
     var rawProperties = obj.properties || {};
     Object.keys(rawProperties).forEach(function (pid) {
-      payload.properties[pid] = normalizeValues(rawProperties[pid]);
+      payload.properties[pid] = normalizePropertyValues(rawProperties[pid]);
     });
     return payload;
   }

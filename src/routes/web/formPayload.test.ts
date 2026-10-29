@@ -9,7 +9,15 @@ const songSchema: ItemSchema = {
   labelLanguages: ['en', 'fr-ca'],
   instanceOf: ['Q1062'],
   properties: [
-    { pid: 'P33', datatype: 'wikibase-item', labels: { en: 'part of' }, cardinality: { min: 1, max: 1 } },
+    {
+      pid: 'P33',
+      datatype: 'wikibase-item',
+      labels: { en: 'part of' },
+      cardinality: { min: 1, max: 1 },
+      qualifiers: [
+        { pid: 'P45', datatype: 'wikibase-item', labels: { en: 'instrument' }, cardinality: { min: 0, max: null } },
+      ],
+    },
     { pid: 'P26', datatype: 'wikibase-item', labels: { en: 'performer' }, cardinality: { min: 1, max: 1 } },
     {
       pid: 'P35',
@@ -95,5 +103,53 @@ describe('buildItemPayload', () => {
     });
     expect(payload.properties.P33).toEqual([{ id: 'Q1' }]);
     expect(payload.properties.P26).toEqual([{ create: { schema: 'organization' } }]);
+  });
+
+  describe('qualified values ({ value, qualifiers })', () => {
+    it('keeps the wrapper, trimming both the value and the qualifier values', () => {
+      const payload = buildItemPayload(songSchema, {
+        labels: { en: 'X' },
+        properties: {
+          P33: [{ value: '  Q100  ', qualifiers: { P45: ['  Q200  ', 'Q201'] } }],
+          P26: 'Q2',
+        },
+      });
+      expect(payload.properties.P33).toEqual([{ value: 'Q100', qualifiers: { P45: ['Q200', 'Q201'] } }]);
+    });
+
+    it('drops blank qualifier values and omits a qualifier pid left with none', () => {
+      const payload = buildItemPayload(songSchema, {
+        labels: { en: 'X' },
+        properties: {
+          P33: [{ value: 'Q100', qualifiers: { P45: ['', '   '] } }],
+          P26: 'Q2',
+        },
+      });
+      // Every P45 slot was blank, so the qualifiers object ends up empty —
+      // collapse to a bare value rather than submitting `{ value, qualifiers: {} }`.
+      expect(payload.properties.P33).toEqual(['Q100']);
+    });
+
+    it('drops the whole entry when its wrapped value is blank, even if qualifiers are filled in', () => {
+      const payload = buildItemPayload(songSchema, {
+        labels: { en: 'X' },
+        properties: {
+          P33: [{ value: '   ', qualifiers: { P45: ['Q200'] } }],
+          P26: 'Q2',
+        },
+      });
+      expect(payload.properties.P33).toEqual([]);
+    });
+
+    it('does not mistake a plain object for the qualifiers wrapper unless it has a "qualifiers" key', () => {
+      // { id: 'Q1' } has no "qualifiers" key, so it's treated as an opaque
+      // non-string value (same as the inline-create-object test above),
+      // not inspected for a "value" field.
+      const payload = buildItemPayload(songSchema, {
+        labels: { en: 'X' },
+        properties: { P33: { id: 'Q1' }, P26: 'Q2' },
+      });
+      expect(payload.properties.P33).toEqual([{ id: 'Q1' }]);
+    });
   });
 });

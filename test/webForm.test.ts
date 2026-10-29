@@ -116,6 +116,30 @@ describe('web form routes', () => {
     expect(res.text).not.toMatch(/repeat-group" data-pid="P26"/);
   });
 
+  it('renders a nested qualifier fieldset for a non-repeatable, qualified property', async () => {
+    const { app } = buildTestApp();
+    const res = await request(app).get('/items/new/song');
+    // P33 (part of) declares the P45 (instrument) qualifier. The main
+    // value switches to the indexed [0][value] naming once a property has
+    // qualifiers, so its { value, qualifiers } wrapper can be reconstructed.
+    expect(res.text).toContain('name="properties[P33][0][value]"');
+    expect(res.text).toMatch(/<fieldset class="qualifiers">/);
+    expect(res.text).toMatch(/data-i18n="qualifiersLegend"/);
+    // P45 itself is repeatable (cardinality.max === null), so it gets its
+    // own nested repeat-group/template/add-button, namespaced so it can't
+    // collide with any top-level property's own repeat-group of the same pid.
+    expect(res.text).toMatch(/repeat-group" data-pid="P33-q-P45"/);
+    expect(res.text).toMatch(/<template data-pid="P33-q-P45">/);
+    expect(res.text).toContain('name="properties[P33][0][qualifiers][P45][]"');
+  });
+
+  it('does not render qualifier UI for an unqualified property (P26, P35)', async () => {
+    const { app } = buildTestApp();
+    const res = await request(app).get('/items/new/song');
+    expect(res.text).toContain('name="properties[P26][]"');
+    expect(res.text).toContain('name="properties[P35][]"');
+  });
+
   it('renders a repeating group (template + add button) for a max=null property', async () => {
     const { app } = buildTestApp();
     const res = await request(app).get('/items/new/song');
@@ -203,6 +227,67 @@ describe('web form routes', () => {
         P35: ['abc123'],
       },
     });
+  });
+
+  it('builds a { value, qualifiers } wrapper for a qualified property on a no-JS POST', async () => {
+    const { app, getCapturedPayload } = buildTestApp();
+    const agent = request.agent(app);
+
+    const getRes = await agent.get('/items/new/song');
+    const csrfToken = extractCsrfToken(getRes.text);
+
+    const postRes = await agent.post('/items/new/song').type('form').send({
+      _csrf: csrfToken,
+      'labels[en]': 'Example Song',
+      'properties[P33][0][value]': 'Q100',
+      'properties[P33][0][qualifiers][P45][]': ['Q200', 'Q201'],
+      'properties[P26][]': 'Q300',
+    });
+
+    expect(postRes.status).toBe(201);
+    const payload = getCapturedPayload() as { properties: Record<string, unknown> };
+    expect(payload.properties.P33).toEqual([{ value: 'Q100', qualifiers: { P45: ['Q200', 'Q201'] } }]);
+    expect(payload.properties.P26).toEqual(['Q300']);
+  });
+
+  it('collapses a qualified value to a bare value when every qualifier slot is left blank', async () => {
+    const { app, getCapturedPayload } = buildTestApp();
+    const agent = request.agent(app);
+
+    const getRes = await agent.get('/items/new/song');
+    const csrfToken = extractCsrfToken(getRes.text);
+
+    const postRes = await agent.post('/items/new/song').type('form').send({
+      _csrf: csrfToken,
+      'labels[en]': 'Example Song',
+      'properties[P33][0][value]': 'Q100',
+      'properties[P33][0][qualifiers][P45][]': '',
+      'properties[P26][]': 'Q300',
+    });
+
+    expect(postRes.status).toBe(201);
+    const payload = getCapturedPayload() as { properties: Record<string, unknown> };
+    expect(payload.properties.P33).toEqual(['Q100']);
+  });
+
+  it('drops a qualified value entirely when its main value is left blank', async () => {
+    const { app, getCapturedPayload } = buildTestApp();
+    const agent = request.agent(app);
+
+    const getRes = await agent.get('/items/new/song');
+    const csrfToken = extractCsrfToken(getRes.text);
+
+    const postRes = await agent.post('/items/new/song').type('form').send({
+      _csrf: csrfToken,
+      'labels[en]': 'Example Song',
+      'properties[P33][0][value]': '',
+      'properties[P33][0][qualifiers][P45][]': 'Q200',
+      'properties[P26][]': 'Q300',
+    });
+
+    expect(postRes.status).toBe(201);
+    const payload = getCapturedPayload() as { properties: Record<string, unknown> };
+    expect(payload.properties.P33).toEqual([]);
   });
 
   it('renders a 502-flavored result page if /api/items is unreachable rather than crashing', async () => {
