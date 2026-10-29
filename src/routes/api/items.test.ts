@@ -65,9 +65,9 @@ const albumSchema: ItemSchema = {
       cardinality: { min: 0, max: 1 },
       allowInlineCreation: true,
       inlineSchema: 'album',
-      impliedStatements: [{ pid: 'P46' }],
     },
   ],
+  impliedStatements: [{ pid: 'P46', subjectRef: 'P33', valueRef: '$self' }],
 };
 
 type FakeOverrides = Partial<Pick<WikibaseApiClient, 'getPropertyMetadata' | 'searchEntities' | 'createItem' | 'addClaims'>>;
@@ -200,7 +200,7 @@ describe('POST /api/items', () => {
 
     expect(res.status).toBe(201);
     expect(res.body.root).toBe('Q100');
-    expect(res.body.impliedStatementErrors).toEqual([{ pid: 'P46', targetQid: 'Q200', message: 'wiki unreachable' }]);
+    expect(res.body.impliedStatementErrors).toEqual([{ pid: 'P46', subjectQid: 'Q200', message: 'wiki unreachable' }]);
   });
 
   it('omits impliedStatementErrors entirely when there is nothing to report', async () => {

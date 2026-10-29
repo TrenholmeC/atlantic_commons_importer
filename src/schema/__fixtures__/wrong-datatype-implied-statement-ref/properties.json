@@ -1,0 +1,5 @@
+{
+  "P33": { "datatype": "wikibase-item", "labels": { "en": "part of" } },
+  "P34": { "datatype": "string", "labels": { "en": "series ordinal" } },
+  "P46": { "datatype": "wikibase-item", "labels": { "en": "has part" } }
+}

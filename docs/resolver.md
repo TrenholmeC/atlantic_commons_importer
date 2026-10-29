@@ -296,36 +296,76 @@ each node for real — see "Dry-run / preview mode" above for the "why."
 
 ## Implied statements (post-creation second pass)
 
-A property can declare `impliedStatements: [{ pid }, ...]` (enriched/validated
-at schema-load time — see `docs/schema-format.md`). Once the whole tree above
-has been created *successfully* — never after a partial failure, and never
-during `dryRun` — `resolveItem()` makes one call into
+A schema can declare `impliedStatements: [{ pid, subjectRef, valueRef,
+qualifiers? }, ...]` at its root (enriched/validated at schema-load time —
+see `docs/schema-format.md`). `subjectRef` and `valueRef` are each either
+`"$self"` or one of the schema's own property pids. A qualifier's own
+`valueRef` accepts either of those same two forms, *or*
+`"<pid>.<qualifierPid>"`, which copies a qualifier's literal value instead
+of resolving to a node (see point 3 below; `<pid>` must be this entry's own
+`subjectRef` or `valueRef`). Once the whole tree above has been created
+*successfully* — never after a partial failure, and never during `dryRun`
+— `resolveItem()` makes one call into
 `src/resolver/impliedStatements.ts`'s `applyImpliedStatements()`, which:
 
-1. Walks every node's claims, and for each value of a property that declares
-   `impliedStatements`, resolves that value to a concrete QID (via the same
-   `childRef`/`ref`/`resolved` logic `buildWbEditEntityClaims()` uses).
-2. Checks whether that QID is itself one of `qidByNode`'s *values* — i.e. a
-   node **created in this same submission**, not an arbitrary pre-existing
-   item merely referenced by bare QID/`{id}`/`{label}`. Only same-tree QIDs
-   qualify; this is the one check that keeps the feature from silently
-   editing an unrelated existing wiki item.
-3. For each match, calls `WikibaseApiClient.addClaims()` (an `id=<qid>`
-   `wbeditentity`, as opposed to `createItem()`'s `new=item`) to add the
-   declared `pid` on the *target* item, with the *source* node's own QID as
-   the value.
+1. For every node created under a schema that declares `impliedStatements`,
+   resolves `subjectRef` and `valueRef` against that node: `"$self"` is the
+   node itself; a property pid resolves via that property's claim entries
+   (the same `childRef`/`ref`/`resolved` logic `buildWbEditEntityClaims()`
+   uses) to a concrete QID — keeping a reference to *which* claim entry
+   produced it, so a qualifier's copy-ref (point 3) knows where to copy
+   from.
+2. The two endpoints are **not** checked the same way:
+   - `subjectRef` is the item that gets *mutated* — a new statement
+     written onto it — so *any* resolved QID qualifies: a node created in
+     this same submission just as much as a bare pre-existing
+     QID/`{id}`/`{label}` reference.
+   - `valueRef` is only ever *read*, so it's checked against `qidByNode`'s
+     *values* — i.e. must be a node **created in this same submission**.
+     Only ever mutating items this submission actually created, while
+     letting `valueRef` be read freely, is the one check that keeps the
+     feature from silently editing an unrelated existing wiki item as a
+     side effect of some *other* item's `valueRef`.
+3. For each match, resolves every declared qualifier: a plain `valueRef`
+   resolves the same way `valueRef` does (same-tree-only); a
+   `"<pid>.<qualifierPid>"` ref instead reads `<qualifierPid>` straight
+   off the specific claim entry that produced `<pid>`'s endpoint (point 1)
+   and copies its already-`resolved` snak (`snakType`/`dataValue`)
+   verbatim — no same-tree check applies, since nothing is being newly
+   referenced, just carried over. Then calls `WikibaseApiClient.addClaims()`
+   (an `id=<qid>` `wbeditentity`, as opposed to `createItem()`'s
+   `new=item`) to add the declared `pid` on the `subjectRef` item, with the
+   `valueRef` item's QID as the value and every resolved qualifier
+   attached.
 
 A write failure here is reported non-fatally, as
-`ResolveResult.impliedStatementErrors` — never as `result.error` — since by
-the time this pass runs the main creation has already fully succeeded.
+`ResolveResult.impliedStatementErrors` (`{ pid, subjectQid, message }`) —
+never as `result.error` — since by the time this pass runs the main
+creation has already fully succeeded.
 
-In `dryRun`/preview mode, the same module's `planImpliedStatementsPreview()`
-describes what *would* be implied (keyed by nodeId, not QID, since no QIDs
-exist yet) as an `impliedStatements` array on the relevant `PreviewNode`,
-without ever calling the Wikibase client. Only `childRef`/`ref` entries can
-appear in a preview plan: a bare QID/`{id}` value's "is this actually a
-same-tree item" status can't be known before creation (see point 2 above),
-so it conservatively never previews as one.
+In `dryRun`/preview mode, the same module has two functions, matching the
+two cases above:
+
+- `planImpliedStatementsPreview()` covers `subjectRef` naming a same-tree
+  node: describes what *would* be implied (keyed by the `subjectRef`
+  nodeId, not QID, since no QIDs exist yet) as an `impliedStatements`
+  array of `{ pid, valueNodeId, qualifiers? }` on the relevant
+  `PreviewNode`.
+- `planImpliedStatementsPreviewOnExistingItems()` covers `subjectRef`
+  naming a bare pre-existing QID/`{id}`/`{label}` reference instead —
+  since there's no `PreviewNode` for an item outside the tree to attach
+  this to, it's returned as a flat list of `{ qid, pid, valueNodeId,
+  qualifiers? }` instead, wired to
+  `ResolveResult.impliedStatementsOnExistingItems`.
+
+Neither ever calls the Wikibase client. Each preview qualifier is `{ pid,
+valueNodeId }` for a plain ref or `{ pid, copiedValue }` for a copy-ref
+(omitted entirely if the qualifier it would copy from is itself still
+unresolved, e.g. a pending `{ label }` search). `valueRef` only ever
+resolves via `childRef`/`ref` entries in either preview plan: a bare
+QID/`{id}` value is always a pre-existing item as far as `valueRef` is
+concerned (point 2 above), so it conservatively never previews as a
+same-tree node there.
 
 ## Partial failure
 

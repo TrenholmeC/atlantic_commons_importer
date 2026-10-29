@@ -9,8 +9,10 @@ import { CycleError, topologicalOrder } from './dependencyGraph';
 import {
   applyImpliedStatements,
   planImpliedStatementsPreview,
+  planImpliedStatementsPreviewOnExistingItems,
   type ImpliedStatementError,
   type ImpliedStatementPreviewEntry,
+  type ImpliedStatementPreviewOnExistingItem,
 } from './impliedStatements';
 
 export const ROOT_NODE_ID = '$root';
@@ -83,16 +85,22 @@ export interface ResolveResult {
   error?: { nodeId: string; message: string };
   /** Non-fatal: implied-statement writes (src/resolver/impliedStatements.ts) that failed after creation already fully succeeded. */
   impliedStatementErrors?: ImpliedStatementError[];
+  /** Implied statements that would be written onto a pre-existing item (named by `subjectRef`, not part of this tree) — see src/resolver/impliedStatements.ts. */
+  impliedStatementsOnExistingItems?: ImpliedStatementPreviewOnExistingItem[];
 }
 
 /**
  * A qualifier value is resolved value-only — never inline-created, never
  * `$ref` — so it's a strictly smaller union than ClaimEntry (DESIGN.md §6):
- * no `childRef`/`ref` variant exists to (mis)handle downstream.
+ * no `childRef`/`ref` variant exists to (mis)handle downstream. Exported for
+ * the same reason `ClaimEntry`/`PendingNode`/`BuildContext` are (see the
+ * comment above them) — src/resolver/impliedStatements.ts reads a claim
+ * entry's own `.qualifiers` to copy one's value onto an implied statement's
+ * qualifier (a "same property, same qualifier pid" ref — docs/resolver.md).
  */
-type QualifierClaimEntry = { kind: 'resolved'; parsed: ParsedValue } | { kind: 'label'; searchLabel: string; path: string };
+export type QualifierClaimEntry = { kind: 'resolved'; parsed: ParsedValue } | { kind: 'label'; searchLabel: string; path: string };
 
-interface ClaimQualifier {
+export interface ClaimQualifier {
   pid: string;
   entries: QualifierClaimEntry[];
 }
@@ -736,7 +744,14 @@ export async function resolveItem(deps: ResolverDeps, input: ResolveItemInput, o
   const summary = buildHumanSummary(ctx, order);
 
   if (options.dryRun) {
-    return { dryRun: true, summary, nodes: previewNodes, created: [] };
+    const impliedStatementsOnExistingItems = planImpliedStatementsPreviewOnExistingItems(ctx);
+    return {
+      dryRun: true,
+      summary,
+      nodes: previewNodes,
+      created: [],
+      ...(impliedStatementsOnExistingItems.length > 0 ? { impliedStatementsOnExistingItems } : {}),
+    };
   }
 
   if (!options.auth) {

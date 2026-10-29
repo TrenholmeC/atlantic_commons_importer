@@ -1,0 +1,4 @@
+{
+  "P33": { "datatype": "wikibase-item", "labels": { "en": "part of" } },
+  "P46": { "datatype": "wikibase-item", "labels": { "en": "has part" } }
+}

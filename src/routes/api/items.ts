@@ -29,7 +29,11 @@ export function createItemsRouter(schemas: SchemaRegistry, wikibase: WikibaseApi
 
     try {
       const result = await resolveItem({ schemas, wikibase }, { schemaId, payload }, { dryRun: true });
-      res.json({ summary: result.summary, nodes: result.nodes });
+      res.json({
+        summary: result.summary,
+        nodes: result.nodes,
+        ...(result.impliedStatementsOnExistingItems ? { impliedStatementsOnExistingItems: result.impliedStatementsOnExistingItems } : {}),
+      });
     } catch (err) {
       if (err instanceof ResolverValidationError) {
         res.status(400).json({ error: 'validation_failed', fields: err.fields });

@@ -73,19 +73,79 @@ export const rawQualifierSpecSchema = qualifierSpecSchema.omit({ datatype: true,
 export type RawQualifierSpec = z.infer<typeof rawQualifierSpecSchema>;
 
 /**
+ * A "ref" used by an `impliedStatements` entry (see `impliedStatementSchema`
+ * below) to name one endpoint of the reciprocal statement: either `"$self"`
+ * (the node the schema belongs to) or the pid of one of that same schema's
+ * own properties, meaning "whichever node that property's value resolves to
+ * on this node." Validated at schema-load time (loadSchemas.ts) against the
+ * schema's own property list and against `properties.json`'s datatype.
+ */
+export const impliedStatementRefSchema = z
+  .string()
+  .refine((value) => value === '$self' || /^P[1-9]\d*$/.test(value), {
+    message: 'Must be "$self" or a property pid (e.g. "P33").',
+  });
+
+export type ImpliedStatementRef = z.infer<typeof impliedStatementRefSchema>;
+
+/**
+ * A qualifier's `valueRef` accepts everything `impliedStatementRefSchema`
+ * does (`"$self"` or a property pid, resolving to that property's target
+ * node — only meaningful when the qualifier's own `pid` is itself
+ * `wikibase-item`), plus one extra form: `"<pid>.<qualifierPid>"`, which
+ * copies the *literal value* of `qualifierPid`, as already given on
+ * `<pid>`'s own claim, verbatim onto the implied statement's qualifier —
+ * e.g. carrying a "series ordinal" qualifier on "part of" over onto the
+ * reciprocal "has part" statement. `<pid>` must be this entry's own
+ * `subjectRef` or `valueRef` (so there's exactly one claim entry to copy
+ * from); validated at schema-load time (loadSchemas.ts).
+ */
+export const impliedStatementQualifierRefSchema = z
+  .string()
+  .refine((value) => value === '$self' || /^P[1-9]\d*(\.P[1-9]\d*)?$/.test(value), {
+    message: 'Must be "$self", a property pid (e.g. "P33"), or "P33.P34" to copy a qualifier\'s value.',
+  });
+
+export type ImpliedStatementQualifierRef = z.infer<typeof impliedStatementQualifierRefSchema>;
+
+/**
+ * One qualifier to attach to an implied statement (see
+ * `impliedStatementSchema` below): `valueRef` resolves against the *same*
+ * node the implied-statement declaration is being evaluated for — never
+ * against the subject or value node themselves — using either the same
+ * rules `subjectRef`/`valueRef` do, or the qualifier-value-copying form
+ * (see `impliedStatementQualifierRefSchema` above).
+ */
+export const impliedStatementQualifierSchema = z.object({
+  pid: z.string().regex(/^P[1-9]\d*$/),
+  valueRef: impliedStatementQualifierRefSchema,
+});
+
+export type ImpliedStatementQualifierSpec = z.infer<typeof impliedStatementQualifierSchema>;
+
+/**
  * Declares a reciprocal statement the resolver adds automatically, as a
  * second pass after the whole creation tree succeeds (DESIGN.md §6 /
- * docs/resolver.md): whenever this property's value, on any node, resolves
- * to the QID of *another node created in the same submission* (never a
- * bare pre-existing QID/`{id}`/`{label}` reference — see
- * src/resolver/impliedStatements.ts), the resolver adds a `pid` statement
- * on that other item pointing back at the node that held this value.
- * `pid`'s real on-wiki datatype must be `wikibase-item` — enforced at
- * schema-load time (see loadSchemas.ts) — since the value written is
- * always "the other item's QID".
+ * docs/resolver.md), for every node created under this schema: resolves
+ * `subjectRef` and `valueRef` (each `"$self"` or one of this schema's own
+ * property pids) against that node, and — only when *both* resolve to the
+ * QID of a node *also created in the same submission* (never a bare
+ * pre-existing QID/`{id}`/`{label}` reference — see
+ * src/resolver/impliedStatements.ts) — adds a `pid` statement on the
+ * `subjectRef` item with the `valueRef` item as its value, optionally
+ * qualified by `qualifiers`. Declared once at the schema root rather than
+ * per property, since neither endpoint need be the property that happens
+ * to carry the declaration.
+ *
+ * `pid`'s real on-wiki datatype, and every qualifier pid's, must be
+ * `wikibase-item` — enforced at schema-load time (see loadSchemas.ts) —
+ * since every value written is always "some node's QID".
  */
 export const impliedStatementSchema = z.object({
   pid: z.string().regex(/^P[1-9]\d*$/),
+  subjectRef: impliedStatementRefSchema,
+  valueRef: impliedStatementRefSchema,
+  qualifiers: z.array(impliedStatementQualifierSchema).optional(),
 });
 
 export type ImpliedStatementSpec = z.infer<typeof impliedStatementSchema>;
@@ -107,8 +167,6 @@ export const propertySpecSchema = z.object({
   urlPatterns: z.array(z.string()).optional(),
   /** Qualifiers a submitted value of this property may carry (DESIGN.md §4/§6). */
   qualifiers: z.array(qualifierSpecSchema).optional(),
-  /** Reciprocal statements auto-added between same-tree items (see impliedStatementSchema above). */
-  impliedStatements: z.array(impliedStatementSchema).optional(),
 });
 
 export const itemSchemaSchema = z.object({
@@ -118,6 +176,8 @@ export const itemSchemaSchema = z.object({
   labelLanguages: z.array(z.string()).min(1),
   instanceOf: z.array(z.string()).optional(),
   properties: z.array(propertySpecSchema),
+  /** Reciprocal statements auto-added between same-tree items (see impliedStatementSchema above). */
+  impliedStatements: z.array(impliedStatementSchema).optional(),
 });
 
 /**

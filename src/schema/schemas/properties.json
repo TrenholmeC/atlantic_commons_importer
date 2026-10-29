@@ -15,7 +15,7 @@
     "datatype": "external-id",
     "labels": { "en": "YouTube video ID", "fr-ca": "ID de vidéo YouTube" }
   },
-  "P46": {
+  "P32": {
     "datatype": "wikibase-item",
     "labels": { "en": "has part", "fr-ca": "a pour partie" }
   }

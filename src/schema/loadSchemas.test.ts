@@ -52,7 +52,7 @@ describe('loadSchemas', () => {
         pid: 'P34',
         datatype: 'string',
         labels: { en: 'series ordinal', 'fr-ca': 'series ordinal' },
-        cardinality: { min: 0, max: null },
+        cardinality: { min: 1, max: 1 },
       },
     ]);
   });
@@ -63,21 +63,40 @@ describe('loadSchemas', () => {
     );
   });
 
-  it('carries impliedStatements through on the bundled schema (P33 "part of" implies P46 "has part")', () => {
+  it('carries impliedStatements through on the bundled schema (P33 "part of" implies P32 "has part")', () => {
     const schemas = loadSchemas(path.join(__dirname, 'schemas'));
-    const partOf = schemas.get('song')?.properties.find((prop) => prop.pid === 'P33');
-    expect(partOf?.impliedStatements).toEqual([{ pid: 'P46' }]);
+    const song = schemas.get('song');
+    expect(song?.impliedStatements).toEqual([
+      {
+        pid: 'P32',
+        subjectRef: 'P33',
+        valueRef: '$self',
+        qualifiers: [{ pid: 'P34', valueRef: 'P33.P34' }],
+      },
+    ]);
   });
 
   it('throws a clear error when an impliedStatements pid references a property missing from properties.json', () => {
     expect(() => loadSchemas(path.join(__dirname, '__fixtures__', 'unknown-implied-statement-property'))).toThrow(
-      /Unknown impliedStatements property "P97" \(on property "P33"\).*properties\.json/,
+      /Unknown impliedStatements property "P97".*properties\.json/,
     );
   });
 
   it('rejects an impliedStatements pid whose real datatype is not wikibase-item', () => {
     expect(() => loadSchemas(path.join(__dirname, '__fixtures__', 'wrong-datatype-implied-statement'))).toThrow(
       /impliedStatements property "P34".*must have datatype "wikibase-item".*found "string"/,
+    );
+  });
+
+  it('rejects an impliedStatements subjectRef/valueRef naming a property this schema never declares', () => {
+    expect(() => loadSchemas(path.join(__dirname, '__fixtures__', 'undeclared-implied-statement-ref'))).toThrow(
+      /impliedStatements subjectRef "P999".*is not a property declared by this schema/,
+    );
+  });
+
+  it('rejects an impliedStatements subjectRef/valueRef naming a declared property whose datatype is not wikibase-item', () => {
+    expect(() => loadSchemas(path.join(__dirname, '__fixtures__', 'wrong-datatype-implied-statement-ref'))).toThrow(
+      /impliedStatements subjectRef "P34".*must reference a property with datatype "wikibase-item".*found "string"/,
     );
   });
 });

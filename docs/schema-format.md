@@ -187,37 +187,121 @@ ordering, and why a same-node `$ref` needs no dependency edge).
 
 ## Implied statements
 
-A property entry may declare `impliedStatements`: a list of `{ pid }`
-entries describing a reciprocal statement the resolver adds automatically,
-as a second pass after the whole creation tree succeeds (see
-`docs/resolver.md`):
+A schema may declare `impliedStatements` at its **root** (a sibling of
+`properties`, not nested inside one): a list of entries describing a
+statement the resolver adds automatically, as a second pass after the
+whole creation tree succeeds (see `docs/resolver.md`). Each entry names
+the statement's own `pid`, plus a `subjectRef` and a `valueRef` — each
+either `"$self"` (the node this schema belongs to) or one of this
+schema's own property pids (meaning "whichever node that property's
+value resolves to on this node"):
 
 ```jsonc
 // schemas/song.json — excerpt
 {
-  "pid": "P33",                    // part of
-  "cardinality": { "min": 1, "max": 1 },
-  "allowInlineCreation": true,
-  "inlineSchema": "song",
+  "properties": [
+    {
+      "pid": "P33",                    // part of
+      "cardinality": { "min": 1, "max": 1 },
+      "allowInlineCreation": true,
+      "inlineSchema": "song"
+    }
+  ],
   "impliedStatements": [
-    { "pid": "P46" }               // has part
+    {
+      "pid": "P46",                    // has part
+      "subjectRef": "P33",             // the "part of" target (e.g. an album)
+      "valueRef": "$self"              // this song
+    }
   ]
 }
 ```
 
-Whenever this property's value, on any node in the tree, resolves to the
-QID of *another node created in the same submission* — reached via inline
-`{ create: {...} }` or `$ref`, never a bare pre-existing
-QID/`{id}`/`{label}` reference — the resolver adds a `P46` ("has part")
-statement on that other item, pointing back at the node that held the
-`P33` value. This is deliberately scoped to same-tree items only: editing
-an unrelated, already-existing wiki item as a side effect would be a much
-bigger behavior change than this feature intends.
+For every node created under this schema, `subjectRef` and `valueRef` are
+resolved against that node, and the resolver adds a `P46` ("has part")
+statement on the `subjectRef` item (the album), with the `valueRef` item
+(this song) as its value. The two endpoints are **not** symmetric:
 
-The declared `pid`'s real datatype (per the directory's `properties.json`)
-must be `wikibase-item` — `loadSchemas()` rejects the schema at load time
-otherwise, with a clear error naming the offending pid — since the
-resolver always writes "the other item's QID" as that pid's value.
+- `subjectRef` is the item that gets *mutated*, so it resolves to
+  whatever QID the property names, full stop — a node created in this
+  same submission (inline `{ create: {...} }` or an in-payload `$ref`)
+  just as much as a bare pre-existing QID/`{id}`/`{label}` reference.
+  Linking a song to an *already-existing* album by typing its QID still
+  gets the album tagged with "has part" back.
+- `valueRef` (and every qualifier's `valueRef`) is only ever *read*, never
+  written to, so it stays scoped to items created in this same
+  submission. Only ever mutating items this submission actually created
+  is the one guarantee that keeps this feature from silently editing an
+  unrelated existing wiki item as a side effect of some *other* item's
+  `valueRef`.
+
+When `subjectRef` names a pre-existing item rather than a tree node,
+dry-run preview has nothing to attach the "would add this statement" info
+to (no `PreviewNode` exists for an item outside the tree) — it's reported
+separately, as a flat `impliedStatementsOnExistingItems: [{ qid, pid,
+valueNodeId, qualifiers? }]` array alongside `nodes`, rather than nested
+under one of them.
+
+It's declared once at the schema root rather than on the property that
+happens to supply one endpoint, since neither endpoint need be "this
+node" — a schema could just as well link two *other* properties' targets
+together without `$self` appearing at all.
+
+An entry may also carry `qualifiers`, each a `{ pid, valueRef }` pair
+resolved against the same node, in one of two ways:
+
+- A plain `valueRef` (`"$self"` or a property pid) resolves to another
+  same-tree node's QID exactly like `subjectRef`/`valueRef` do — e.g. to
+  carry a different item over onto the implied statement as a qualifier:
+
+  ```jsonc
+  { "pid": "P50", "valueRef": "P26" }  // e.g. a "performer" (P26), carried onto the implied statement
+  ```
+
+- A `"<pid>.<qualifierPid>"` ref instead *copies* whatever literal value
+  `<qualifierPid>` already has, as a qualifier on `<pid>`'s own claim,
+  straight onto the implied statement's qualifier — `<pid>` must be this
+  entry's own `subjectRef` or `valueRef` (there must be exactly one claim
+  to copy from). This is how the bundled `song` schema carries its "series
+  ordinal" (P34) qualifier on "part of" (P33) over onto the reciprocal
+  "has part" (P46) statement:
+
+  ```jsonc
+  // schemas/song.json — excerpt
+  {
+    "properties": [
+      {
+        "pid": "P33",
+        "cardinality": { "min": 1, "max": 1 },
+        "allowInlineCreation": true,
+        "inlineSchema": "song",
+        "qualifiers": [
+          { "pid": "P34", "cardinality": { "min": 1, "max": 1 } }  // series ordinal
+        ]
+      }
+    ],
+    "impliedStatements": [
+      {
+        "pid": "P46",
+        "subjectRef": "P33",
+        "valueRef": "$self",
+        "qualifiers": [
+          { "pid": "P34", "valueRef": "P33.P34" }  // copies P33's own P34 value verbatim
+        ]
+      }
+    ]
+  }
+  ```
+
+Every pid the resolver writes a node's QID for — the implied statement's
+own `pid`, and any qualifier whose `valueRef` is a plain ref rather than a
+value-copying one — must have real datatype `wikibase-item` (per the
+directory's `properties.json`); every plain `subjectRef`/`valueRef`/
+qualifier-`valueRef` naming a property pid must be one this schema
+actually declares, and a value-copying ref's `<qualifierPid>` must be a
+qualifier that property actually declares. `loadSchemas()` rejects the
+schema at load time otherwise, with a clear error naming the offending
+pid or ref.
 
 A top-level `GET /api/schemas` lists available schemas; `GET
 /api/schemas/:id` returns one, for clients that want to build their own UI

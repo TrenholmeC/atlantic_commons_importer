@@ -1,15 +1,12 @@
 {
   "id": "widget",
   "label": "Widget",
-  "description": "A property whose impliedStatements pid is not a wikibase-item property.",
+  "description": "An impliedStatements entry whose pid is not a wikibase-item property.",
   "labelLanguages": ["en"],
   "properties": [
-    {
-      "pid": "P33",
-      "cardinality": { "min": 0, "max": 1 },
-      "impliedStatements": [
-        { "pid": "P34" }
-      ]
-    }
+    { "pid": "P33", "cardinality": { "min": 0, "max": 1 } }
+  ],
+  "impliedStatements": [
+    { "pid": "P34", "subjectRef": "P33", "valueRef": "$self" }
   ]
 }

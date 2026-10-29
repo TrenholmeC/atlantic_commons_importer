@@ -110,7 +110,6 @@ const albumSchema: ItemSchema = {
       cardinality: { min: 0, max: 1 },
       allowInlineCreation: true,
       inlineSchema: 'album',
-      impliedStatements: [{ pid: 'P46' }],
     },
     {
       pid: 'P50',
@@ -121,6 +120,7 @@ const albumSchema: ItemSchema = {
       inlineSchema: 'album',
     },
   ],
+  impliedStatements: [{ pid: 'P46', subjectRef: 'P33', valueRef: '$self' }],
 };
 
 type FakeWikibaseOverrides = Partial<Pick<WikibaseApiClient, 'getPropertyMetadata' | 'searchEntities' | 'createItem' | 'addClaims'>>;
@@ -838,7 +838,7 @@ describe('resolveItem — implied statements', () => {
     expect(addClaims).toHaveBeenCalledWith('Q300', expect.objectContaining({ P46: expect.any(Array) }), expect.anything(), undefined);
   });
 
-  it('skips a target that is a pre-existing item referenced by bare QID (not in this submission\'s tree)', async () => {
+  it('still writes the reciprocal statement onto a subjectRef target that is a pre-existing item referenced by bare QID', async () => {
     const createItem = vi.fn(async () => ({ id: 'Q100' }));
     const addClaims = vi.fn(async () => undefined);
     deps.wikibase = fakeWikibase({ createItem, addClaims });
@@ -850,7 +850,20 @@ describe('resolveItem — implied statements', () => {
     );
 
     expect(result.root).toBe('Q100');
-    expect(addClaims).not.toHaveBeenCalled();
+    expect(addClaims).toHaveBeenCalledWith(
+      'Q555',
+      {
+        P46: [
+          {
+            mainsnak: { snaktype: 'value', property: 'P46', datavalue: { type: 'wikibase-entityid', value: { id: 'Q100' } } },
+            type: 'statement',
+            rank: 'normal',
+          },
+        ],
+      },
+      expect.anything(),
+      undefined,
+    );
     expect(result.impliedStatementErrors).toBeUndefined();
   });
 
@@ -873,7 +886,7 @@ describe('resolveItem — implied statements', () => {
     expect(result.error).toBeUndefined();
     expect(result.root).toBe('Q100');
     expect(result.created).toHaveLength(2);
-    expect(result.impliedStatementErrors).toEqual([{ pid: 'P46', targetQid: 'Q200', message: 'wiki unreachable' }]);
+    expect(result.impliedStatementErrors).toEqual([{ pid: 'P46', subjectQid: 'Q200', message: 'wiki unreachable' }]);
   });
 
   it('describes the implied statement in preview, and makes no Wikibase calls during dry-run', async () => {
@@ -887,9 +900,24 @@ describe('resolveItem — implied statements', () => {
     );
 
     expect(result.dryRun).toBe(true);
+    // Subject is P33's target (the inline-created album, not $root) — $self is the value.
     const rootPreview = result.nodes.find((n) => n.nodeId === ROOT_NODE_ID);
-    expect(rootPreview?.impliedStatements).toEqual([{ pid: 'P46', targetNodeId: '__auto_1' }]);
+    expect(rootPreview?.impliedStatements).toEqual([]);
+    const albumPreview = result.nodes.find((n) => n.nodeId !== ROOT_NODE_ID);
+    expect(albumPreview?.impliedStatements).toEqual([{ pid: 'P46', valueNodeId: ROOT_NODE_ID }]);
     expect(deps.wikibase.createItem).not.toHaveBeenCalled();
     expect(deps.wikibase.addClaims).not.toHaveBeenCalled();
+  });
+
+  it('describes the implied statement in preview when subjectRef names a pre-existing item', async () => {
+    const result = await resolveItem(
+      deps,
+      { schemaId: 'album', payload: { labels: { en: 'Side B' }, properties: { P33: ['Q555'] } } },
+      { dryRun: true },
+    );
+
+    expect(result.dryRun).toBe(true);
+    expect(result.impliedStatementsOnExistingItems).toEqual([{ qid: 'Q555', pid: 'P46', valueNodeId: ROOT_NODE_ID }]);
+    expect(result.nodes.every((n) => n.impliedStatements.length === 0)).toBe(true);
   });
 });
