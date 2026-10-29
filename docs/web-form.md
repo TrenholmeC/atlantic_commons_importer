@@ -89,7 +89,7 @@ plain `properties[PID][]` above to an indexed, wrapper-shaped form:
 
 ```
 properties[P33][0][value]                 -> req.body.properties.P33[0].value              (string)
-properties[P33][0][qualifiers][P45][]     -> req.body.properties.P33[0].qualifiers.P45      (string[])
+properties[P33][0][qualifiers][P34][]     -> req.body.properties.P33[0].qualifiers.P34      (string[])
 ```
 
 The literal `[0]` is a fixed index, not a counter — it exists purely so
@@ -98,13 +98,14 @@ array-of-strings for `properties.P33`, matching the `{ value, qualifiers
 }` wrapper the resolver expects (DESIGN.md §4/§6) for any value that
 carries qualifiers. Each qualifier's *own* values still use the plain
 flat `[]` notation nested under that fixed index, so a qualifier that is
-itself repeatable (e.g. `P45` "instrument", cardinality `{min: 0, max:
-null}`) reuses the exact same `public/js/repeatable-field.js` clone-a-
-`<template>` mechanism as any other repeatable field — no changes were
-needed there. Each qualifier's own repeat-group/template/add-button is
-namespaced as `<mainPid>-q-<qualifierPid>` (e.g. `P33-q-P45`) rather than
-just `<qualifierPid>`, so it can't collide with some other top-level
-property that happens to share the same PID.
+itself repeatable (e.g. `P34` "series ordinal", cardinality `{min: 0,
+max: null}`) reuses the exact same `public/js/repeatable-field.js`
+clone-a-`<template>` mechanism as any other repeatable field — no
+changes were needed there. Each qualifier's own
+repeat-group/template/add-button is namespaced as
+`<mainPid>-q-<qualifierPid>` (e.g. `P33-q-P34`) rather than just
+`<qualifierPid>`, so it can't collide with some other top-level property
+that happens to share the same PID.
 
 ### Why not repeatable *and* qualified properties too
 

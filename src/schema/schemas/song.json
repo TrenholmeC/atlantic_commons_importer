@@ -15,7 +15,7 @@
       ],
       "qualifiers": [
         {
-          "pid": "P45",
+          "pid": "P34",
           "cardinality": { "min": 0, "max": null }
         }
       ]

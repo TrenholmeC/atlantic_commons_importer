@@ -49,9 +49,9 @@ describe('loadSchemas', () => {
     const partOf = schemas.get('song')?.properties.find((prop) => prop.pid === 'P33');
     expect(partOf?.qualifiers).toEqual([
       {
-        pid: 'P45',
-        datatype: 'wikibase-item',
-        labels: { en: 'instrument', 'fr-ca': 'instrument' },
+        pid: 'P34',
+        datatype: 'string',
+        labels: { en: 'series ordinal', 'fr-ca': 'series ordinal' },
         cardinality: { min: 0, max: null },
       },
     ]);

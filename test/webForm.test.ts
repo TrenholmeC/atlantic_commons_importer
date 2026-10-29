@@ -119,18 +119,18 @@ describe('web form routes', () => {
   it('renders a nested qualifier fieldset for a non-repeatable, qualified property', async () => {
     const { app } = buildTestApp();
     const res = await request(app).get('/items/new/song');
-    // P33 (part of) declares the P45 (instrument) qualifier. The main
+    // P33 (part of) declares the P34 (series ordinal) qualifier. The main
     // value switches to the indexed [0][value] naming once a property has
     // qualifiers, so its { value, qualifiers } wrapper can be reconstructed.
     expect(res.text).toContain('name="properties[P33][0][value]"');
     expect(res.text).toMatch(/<fieldset class="qualifiers">/);
     expect(res.text).toMatch(/data-i18n="qualifiersLegend"/);
-    // P45 itself is repeatable (cardinality.max === null), so it gets its
+    // P34 itself is repeatable (cardinality.max === null), so it gets its
     // own nested repeat-group/template/add-button, namespaced so it can't
     // collide with any top-level property's own repeat-group of the same pid.
-    expect(res.text).toMatch(/repeat-group" data-pid="P33-q-P45"/);
-    expect(res.text).toMatch(/<template data-pid="P33-q-P45">/);
-    expect(res.text).toContain('name="properties[P33][0][qualifiers][P45][]"');
+    expect(res.text).toMatch(/repeat-group" data-pid="P33-q-P34"/);
+    expect(res.text).toMatch(/<template data-pid="P33-q-P34">/);
+    expect(res.text).toContain('name="properties[P33][0][qualifiers][P34][]"');
   });
 
   it('does not render qualifier UI for an unqualified property (P26, P35)', async () => {
@@ -240,13 +240,13 @@ describe('web form routes', () => {
       _csrf: csrfToken,
       'labels[en]': 'Example Song',
       'properties[P33][0][value]': 'Q100',
-      'properties[P33][0][qualifiers][P45][]': ['Q200', 'Q201'],
+      'properties[P33][0][qualifiers][P34][]': ['Q200', 'Q201'],
       'properties[P26][]': 'Q300',
     });
 
     expect(postRes.status).toBe(201);
     const payload = getCapturedPayload() as { properties: Record<string, unknown> };
-    expect(payload.properties.P33).toEqual([{ value: 'Q100', qualifiers: { P45: ['Q200', 'Q201'] } }]);
+    expect(payload.properties.P33).toEqual([{ value: 'Q100', qualifiers: { P34: ['Q200', 'Q201'] } }]);
     expect(payload.properties.P26).toEqual(['Q300']);
   });
 
@@ -261,7 +261,7 @@ describe('web form routes', () => {
       _csrf: csrfToken,
       'labels[en]': 'Example Song',
       'properties[P33][0][value]': 'Q100',
-      'properties[P33][0][qualifiers][P45][]': '',
+      'properties[P33][0][qualifiers][P34][]': '',
       'properties[P26][]': 'Q300',
     });
 
@@ -281,7 +281,7 @@ describe('web form routes', () => {
       _csrf: csrfToken,
       'labels[en]': 'Example Song',
       'properties[P33][0][value]': '',
-      'properties[P33][0][qualifiers][P45][]': 'Q200',
+      'properties[P33][0][qualifiers][P34][]': 'Q200',
       'properties[P26][]': 'Q300',
     });
 
