@@ -1,8 +1,86 @@
-# Item resolver — internal data structures
+# Item resolver
 
-`src/resolver/itemResolver.ts` implements DESIGN.md §6. This doc covers
-the internal node/graph representation, which is deliberately not exposed
-outside the module.
+The full design for `src/resolver/itemResolver.ts`: the algorithm plus the
+internal node/graph representation (deliberately not exposed outside the
+module). DESIGN.md §6 has just a brief pointer here.
+
+## Algorithm
+
+1. **Validate shape** top-down: for the root schema and payload, run every
+   property's datatype parser, recursing into `{create: {...}}` nodes by
+   validating them against their own schema (producing a tree, not yet
+   created). For every node (root or inline), also synthesize an
+   "instance of" statement from that node's schema's top-level
+   `instanceOf` array, using the formatter-style PID configured in
+   `config.wikibasePids.instanceOf` — this happens unconditionally and is
+   never read from the submitted payload's `properties`.
+2. **Flatten to a dependency graph**: every `{create}` node becomes a
+   pending node; a node's dependencies are its own nested `{create}`
+   children. (Item schemas for everyday entities are shallow — people,
+   orgs, places — so in practice this is a small tree, not a general
+   graph; but the algorithm handles arbitrary nesting depth.)
+3. **Cycle detection**: reject if a `{create}` node is found to (indirectly)
+   reference itself — inline creation has no way to produce a cycle
+   intentionally, so any cycle found is a payload error, not a valid
+   use case (e.g. two organizations each inline-creating the other as
+   employer).
+4. **Create depth-first, leaves first**: for each leaf `{create}` node
+   (no un-created dependencies), call the Wikibase API client's
+   `createItem()`, obtain its new QID, and substitute that QID wherever
+   the node was referenced (including possibly multiple sibling
+   properties pointing at the *same* inline object via a `$ref` id — see
+   below).
+5. Repeat until only the root remains, then create the root item with all
+   its now-fully-resolved statements.
+6. **Partial failure handling**: creations already performed are **not**
+   rolled back (Wikibase has no multi-entity transaction primitive) — but
+   the API response includes every QID created so far, plus which step
+   failed, so the caller/form can show the user exactly what exists and
+   let them fix just the remaining piece (e.g. re-submit referencing the
+   already-created organization by QID instead of re-creating it).
+
+## Shared inline references
+
+To let one inline sub-item be referenced from two properties (e.g. "buried
+at" and "founded by" both pointing at the same new org), inline `{create}`
+objects may carry a local `$id`:
+
+```jsonc
+"properties": {
+  "P18": { "create": { "$id": "org1", "schema": "organization", "labels": {"en": "Bedford Institute of Oceanography"} } },
+  "P19": { "$ref": "org1" }
+}
+```
+
+The resolver creates `org1` once and substitutes its QID at every `$ref`
+site.
+
+## Dry-run / preview mode
+
+`POST /api/items/preview` runs steps 1–3 only (full validation, no API
+calls) and returns the fully-resolved-as-far-as-possible claim tree plus
+a human-readable summary ("will create 1 new Organization 'Bedford
+Institute of Oceanography' and 1 Person 'Jane Doe' referencing it"), so
+both the form and API clients can show a confirmation step before
+committing writes.
+
+"No API calls" is taken literally: two checks that *do* require a live
+read are therefore deferred to the real `POST /api/items` path and never
+attempted during preview —
+
+- the live property-datatype double-check against the wiki
+  (`docs/schema-format.md`), and
+- resolving a `{ label: "..." }` value to a QID via `wbsearchentities`
+  (`docs/datatype-parsers.md`).
+
+A preview response reflects this by listing any still-pending `{label}`
+searches on the relevant node (including ones nested under a value's
+`qualifiers`, not just top-level values) rather than resolving them, and
+by not re-verifying datatypes it can't check without a request. Both
+checks run at the very start of creating each node for real, so a bad
+property datatype or an ambiguous label still fails before anything is
+written for that node (though earlier nodes in the same request may have
+already been created — see partial-failure handling above).
 
 ## Node tree, not a literal payload tree
 
@@ -48,19 +126,61 @@ value is parsed, its eventual QID may not exist yet (inline creation) or
 may be shared with another claim elsewhere in the tree (`$ref`) — a plain
 `ParsedValue` has nowhere to carry "resolve this later, and here's how."
 
-## Qualifiers attach to a `ClaimEntry`, not a separate structure
+## Qualifiers
 
-A property's declared qualifiers (DESIGN.md §4/§6) modify one specific
-*value* of that property, so `qualifiers?: ClaimQualifier[]` is a field on
-`ClaimEntry` itself (every variant of the union carries it), not a
-parallel map keyed some other way. `ClaimQualifier` is `{ pid, entries:
+A property's declared qualifiers (`docs/schema-format.md`) attach to one
+specific *value* of that property, not the item as a whole — so they're
+parsed alongside that value, as part of "Validate shape" above, not as a
+separate pass:
+
+1. If a submitted value is the `{ value, qualifiers }` wrapper shape
+   (rather than a bare value), the resolver parses `value` exactly as it
+   would a bare value of that property, then separately validates
+   `qualifiers`: every key must be a PID declared in that property's
+   `qualifiers` list (unknown PIDs are a field error), and each
+   qualifier's array of values is cardinality-checked and parsed with
+   `getParser(qualifierDatatype)` — the *same* registry a top-level value
+   would use.
+2. **Qualifier values are resolved value-only.** A `{ create: {...} }` or
+   `{ $ref: "..." }` qualifier value is rejected as a field error rather
+   than accepted. A `{ label: "..." }` qualifier value *is* accepted,
+   resolved via the same deferred `wbsearchentities` lookup a top-level
+   `{label}` value gets (see dry-run mode, above).
+3. At claim-build time, a value's qualifiers become that claim's
+   `qualifiers` map and `qualifiers-order` array, in the Wikibase
+   `wbeditentity` claim shape:
+
+   ```jsonc
+   {
+     "mainsnak": { "snaktype": "value", "property": "P26", "datavalue": { "type": "wikibase-entityid", "value": { "id": "Q100" } } },
+     "type": "statement",
+     "rank": "normal",
+     "qualifiers": {
+       "P45": [
+         { "snaktype": "value", "property": "P45", "datavalue": { "type": "wikibase-entityid", "value": { "id": "Q200" } } },
+         { "snaktype": "value", "property": "P45", "datavalue": { "type": "wikibase-entityid", "value": { "id": "Q201" } } }
+       ]
+     },
+     "qualifiers-order": ["P45"]
+   }
+   ```
+
+   A value with an empty (or omitted) qualifiers object produces a claim
+   with no `qualifiers`/`qualifiers-order` keys at all — identical to a
+   bare value.
+
+### Qualifiers attach to a `ClaimEntry`, not a separate structure
+
+Internally, `qualifiers?: ClaimQualifier[]` is a field on `ClaimEntry`
+itself (every variant of the union carries it), not a parallel map keyed
+some other way. `ClaimQualifier` is `{ pid, entries:
 QualifierClaimEntry[] }`, where `QualifierClaimEntry` is deliberately a
 *smaller* union than `ClaimEntry` — only `'resolved' | 'label'`, no
 `'childRef' | 'ref'` — because qualifier values can never be inline-created
-or `$ref`'d (§4/§6 are explicit about this; `parseQualifiers()` rejects
-both as field errors). That asymmetry means the type system itself
-guarantees a qualifier can never end up with an unresolved dependency
-that `buildWbEditEntityClaims()` would need a `qidByNode`/`refIndex` to
+or `$ref`'d (step 2 above; `parseQualifiers()` rejects both as field
+errors). That asymmetry means the type system itself guarantees a
+qualifier can never end up with an unresolved dependency that
+`buildWbEditEntityClaims()` would need a `qidByNode`/`refIndex` to
 resolve — only `resolveLabelClaims()`'s plain `wbsearchentities` lookup
 ever mutates a qualifier entry in place, exactly like it does for a
 top-level `'label'` entry (see `resolveLabelToSnak()`, shared by both).
@@ -86,11 +206,11 @@ recursion itself.
 
 ## Deferred live checks
 
-The live property-datatype check (DESIGN.md §4) and `{label}` ->
-`wbsearchentities` resolution (DESIGN.md §5.3) are the only two steps that
-read from the live wiki. Both are skipped entirely in `dryRun` mode and
-run immediately before creating each node for real — see the dry-run note
-added to DESIGN.md §6 for the "why."
+The live property-datatype check and `{label}` -> `wbsearchentities`
+resolution are the only two steps that read from the live wiki (see
+`docs/schema-format.md` and `docs/datatype-parsers.md` respectively). Both
+are skipped entirely in `dryRun` mode and run immediately before creating
+each node for real — see "Dry-run / preview mode" above for the "why."
 
 ## Partial failure
 

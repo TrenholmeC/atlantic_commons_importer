@@ -1,8 +1,8 @@
 # Wikibase API client
 
 `src/wikibase/apiClient.ts` wraps `${WIKIBASE_BASE_URL}/w/api.php`. See
-DESIGN.md §3/§5.2/§6 for where it fits; this doc covers implementation
-details that don't belong in the system-level overview.
+DESIGN.md §3/§6 and `docs/datatype-parsers.md` for where it fits; this
+doc covers implementation details that don't belong in those.
 
 ## Property metadata cache
 
@@ -18,18 +18,18 @@ The cache key is just the PID; there's no per-wiki namespacing because one
 process only ever talks to one `WIKIBASE_BASE_URL`.
 
 Note there is no separate `src/wikibase/propertyMetadata.ts` file, despite
-DESIGN.md's original project-layout sketch listing one — the cache turned
-out small enough (a `Map` + TTL check) to live directly in
-`apiClient.ts` next to the method that uses it, rather than as its own
-module. DESIGN.md §10 has been updated to reflect this.
+an earlier project-layout sketch listing one — the cache turned out small
+enough (a `Map` + TTL check) to live directly in `apiClient.ts` next to
+the method that uses it, rather than as its own module.
+`docs/project-layout.md` reflects this.
 
 ## Why `datatype` is on `PropertyMetadata`
 
 `getPropertyMetadata()` also returns the property's real on-wiki
 `datatype` (straight off the `wbgetentities` response), not just the
-formatter-URL/format-regex values DESIGN.md §5.2 originally called out.
+formatter-URL/format-regex values `docs/datatype-parsers.md` describes.
 The resolver (`src/resolver/itemResolver.ts`) uses this for the live
-datatype double-check described in DESIGN.md §4 ("the server
+datatype double-check described in `docs/schema-format.md` ("the server
 double-checks this against live property metadata at resolve time and
 rejects mismatches") — that check didn't have anywhere to get its data
 from otherwise.
