@@ -14,7 +14,7 @@ vi.mock('../config', () => ({
   },
 }));
 
-import { ResolverValidationError, resolveItem, type ResolveItemInput, type ResolverDeps } from './itemResolver';
+import { ResolverValidationError, resolveItem, ROOT_NODE_ID, type ResolveItemInput, type ResolverDeps } from './itemResolver';
 
 async function expectValidationError(deps: ResolverDeps, input: ResolveItemInput): Promise<ResolverValidationError> {
   try {
@@ -83,13 +83,42 @@ const personSchema: ItemSchema = {
   ],
 };
 
-type FakeWikibaseOverrides = Partial<Pick<WikibaseApiClient, 'getPropertyMetadata' | 'searchEntities' | 'createItem'>>;
+/** Declares "part of" (P33) implying a reciprocal "has part" (P46) on the target, mirroring the bundled song schema's example. */
+const albumSchema: ItemSchema = {
+  id: 'album',
+  label: 'Album',
+  description: 'An album-like item, used to exercise impliedStatements.',
+  labelLanguages: ['en'],
+  instanceOf: ['Q60'],
+  properties: [
+    {
+      pid: 'P33',
+      datatype: 'wikibase-item',
+      labels: { en: 'part of' },
+      cardinality: { min: 0, max: 1 },
+      allowInlineCreation: true,
+      inlineSchema: 'album',
+      impliedStatements: [{ pid: 'P46' }],
+    },
+    {
+      pid: 'P50',
+      datatype: 'wikibase-item',
+      labels: { en: 'related work' },
+      cardinality: { min: 0, max: null },
+      allowInlineCreation: true,
+      inlineSchema: 'album',
+    },
+  ],
+};
+
+type FakeWikibaseOverrides = Partial<Pick<WikibaseApiClient, 'getPropertyMetadata' | 'searchEntities' | 'createItem' | 'addClaims'>>;
 
 function fakeWikibase(overrides: FakeWikibaseOverrides = {}): WikibaseApiClient {
   const base = {
     getPropertyMetadata: vi.fn(async (pid: string, ..._rest: unknown[]): Promise<PropertyMetadata> => ({ pid })),
     searchEntities: vi.fn(async (..._args: unknown[]): Promise<SearchHit[]> => []),
     createItem: vi.fn(async (..._args: unknown[]): Promise<CreatedItem> => ({ id: 'Q999' })),
+    addClaims: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
   };
   return { ...base, ...overrides } as unknown as WikibaseApiClient;
 }
@@ -522,5 +551,131 @@ describe('resolveItem — partial failure reporting', () => {
     );
 
     expect(result.error?.message).toMatch(/Jordan/);
+  });
+});
+
+describe('resolveItem — implied statements', () => {
+  beforeEach(() => {
+    deps.schemas = fakeRegistry([organizationSchema, personSchema, albumSchema]);
+  });
+
+  it('applies a reciprocal statement between two same-tree items linked via inline {create}', async () => {
+    const createItem = vi
+      .fn()
+      .mockResolvedValueOnce({ id: 'Q200' }) // the inline-created "part of" target, created first (leaf)
+      .mockResolvedValueOnce({ id: 'Q100' }); // the root
+    const addClaims = vi.fn(async () => undefined);
+    deps.wikibase = fakeWikibase({ createItem, addClaims });
+
+    const result = await resolveItem(
+      deps,
+      {
+        schemaId: 'album',
+        payload: { labels: { en: 'Side B' }, properties: { P33: [{ create: { labels: { en: 'Greatest Hits' } } }] } },
+      },
+      { dryRun: false, auth: fakeAuth(), summary: 'via atlanticcommons-importer' },
+    );
+
+    expect(result.root).toBe('Q100');
+    expect(result.error).toBeUndefined();
+    expect(result.impliedStatementErrors).toBeUndefined();
+    expect(addClaims).toHaveBeenCalledTimes(1);
+    expect(addClaims).toHaveBeenCalledWith(
+      'Q200',
+      {
+        P46: [
+          {
+            mainsnak: { snaktype: 'value', property: 'P46', datavalue: { type: 'wikibase-entityid', value: { id: 'Q100' } } },
+            type: 'statement',
+            rank: 'normal',
+          },
+        ],
+      },
+      expect.anything(),
+      'via atlanticcommons-importer',
+    );
+  });
+
+  it('applies a reciprocal statement between two same-tree items linked via $id/$ref', async () => {
+    const createItem = vi
+      .fn()
+      .mockResolvedValueOnce({ id: 'Q300' }) // the $id'd "related work" node, created first (leaf)
+      .mockResolvedValueOnce({ id: 'Q100' }); // the root
+    const addClaims = vi.fn(async () => undefined);
+    deps.wikibase = fakeWikibase({ createItem, addClaims });
+
+    const result = await resolveItem(
+      deps,
+      {
+        schemaId: 'album',
+        payload: {
+          labels: { en: 'Side B' },
+          properties: {
+            P50: [{ create: { $id: 'other1', labels: { en: 'Related Album' } } }],
+            P33: [{ $ref: 'other1' }],
+          },
+        },
+      },
+      { dryRun: false, auth: fakeAuth() },
+    );
+
+    expect(result.root).toBe('Q100');
+    expect(addClaims).toHaveBeenCalledTimes(1);
+    expect(addClaims).toHaveBeenCalledWith('Q300', expect.objectContaining({ P46: expect.any(Array) }), expect.anything(), undefined);
+  });
+
+  it('skips a target that is a pre-existing item referenced by bare QID (not in this submission\'s tree)', async () => {
+    const createItem = vi.fn(async () => ({ id: 'Q100' }));
+    const addClaims = vi.fn(async () => undefined);
+    deps.wikibase = fakeWikibase({ createItem, addClaims });
+
+    const result = await resolveItem(
+      deps,
+      { schemaId: 'album', payload: { labels: { en: 'Side B' }, properties: { P33: ['Q555'] } } },
+      { dryRun: false, auth: fakeAuth() },
+    );
+
+    expect(result.root).toBe('Q100');
+    expect(addClaims).not.toHaveBeenCalled();
+    expect(result.impliedStatementErrors).toBeUndefined();
+  });
+
+  it('reports an implied-statement write failure non-fatally, without affecting the main creation result', async () => {
+    const createItem = vi.fn().mockResolvedValueOnce({ id: 'Q200' }).mockResolvedValueOnce({ id: 'Q100' });
+    const addClaims = vi.fn(async () => {
+      throw new Error('wiki unreachable');
+    });
+    deps.wikibase = fakeWikibase({ createItem, addClaims });
+
+    const result = await resolveItem(
+      deps,
+      {
+        schemaId: 'album',
+        payload: { labels: { en: 'Side B' }, properties: { P33: [{ create: { labels: { en: 'Greatest Hits' } } }] } },
+      },
+      { dryRun: false, auth: fakeAuth() },
+    );
+
+    expect(result.error).toBeUndefined();
+    expect(result.root).toBe('Q100');
+    expect(result.created).toHaveLength(2);
+    expect(result.impliedStatementErrors).toEqual([{ pid: 'P46', targetQid: 'Q200', message: 'wiki unreachable' }]);
+  });
+
+  it('describes the implied statement in preview, and makes no Wikibase calls during dry-run', async () => {
+    const result = await resolveItem(
+      deps,
+      {
+        schemaId: 'album',
+        payload: { labels: { en: 'Side B' }, properties: { P33: [{ create: { labels: { en: 'Greatest Hits' } } }] } },
+      },
+      { dryRun: true },
+    );
+
+    expect(result.dryRun).toBe(true);
+    const rootPreview = result.nodes.find((n) => n.nodeId === ROOT_NODE_ID);
+    expect(rootPreview?.impliedStatements).toEqual([{ pid: 'P46', targetNodeId: '__auto_1' }]);
+    expect(deps.wikibase.createItem).not.toHaveBeenCalled();
+    expect(deps.wikibase.addClaims).not.toHaveBeenCalled();
   });
 });

@@ -13,7 +13,7 @@ schema listing, which is read-only metadata.
 | `GET` | `/api/schemas/:id/form` | Form-rendering config derived from the schema (input types, options, i18n labels) — lets non-HTML clients build their own UI. |
 | `GET` | `/api/search-items?q=&instanceOf=` | Proxy to `wbsearchentities`, for autocomplete on `wikibase-item` fields; `instanceOf` applies the schema's `allowedValues` hint. |
 | `POST` | `/api/items/preview` | Dry-run validate + resolve a payload; no writes. Returns resolved claim tree + any validation errors, keyed by JSON-pointer-ish path for field-level display. |
-| `POST` | `/api/items` | Validate, resolve, and create. Returns `{ created: [{ qid, labels }, ...], root: qid }`. |
+| `POST` | `/api/items` | Validate, resolve, and create. Returns `{ created: [{ qid, labels }, ...], root: qid, impliedStatementErrors? }` — the last field is present only if a schema-declared `impliedStatements` write (`docs/resolver.md`) failed non-fatally after creation already succeeded. |
 | `GET` | `/auth/login`, `/auth/callback`, `POST /auth/logout` | OAuth flow (DESIGN.md §7 / `docs/auth.md`). |
 | `GET` | `/api/me` | Current authenticated username, for the form's "logged in as" display. |
 

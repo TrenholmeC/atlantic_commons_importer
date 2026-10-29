@@ -76,6 +76,7 @@ export function createItemsRouter(schemas: SchemaRegistry, wikibase: WikibaseApi
       res.status(201).json({
         created: result.created.map(({ qid, labels }) => ({ qid, labels })),
         root: result.root,
+        ...(result.impliedStatementErrors ? { impliedStatementErrors: result.impliedStatementErrors } : {}),
       });
     } catch (err) {
       if (err instanceof ResolverValidationError) {

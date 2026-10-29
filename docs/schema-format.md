@@ -154,6 +154,40 @@ created or `$ref`'d** (see `docs/resolver.md`) — this is deliberate, to
 keep qualifier values out of the resolver's dependency graph entirely;
 see DESIGN.md §13.
 
+## Implied statements
+
+A property entry may declare `impliedStatements`: a list of `{ pid }`
+entries describing a reciprocal statement the resolver adds automatically,
+as a second pass after the whole creation tree succeeds (see
+`docs/resolver.md`):
+
+```jsonc
+// schemas/song.json — excerpt
+{
+  "pid": "P33",                    // part of
+  "cardinality": { "min": 1, "max": 1 },
+  "allowInlineCreation": true,
+  "inlineSchema": "song",
+  "impliedStatements": [
+    { "pid": "P46" }               // has part
+  ]
+}
+```
+
+Whenever this property's value, on any node in the tree, resolves to the
+QID of *another node created in the same submission* — reached via inline
+`{ create: {...} }` or `$ref`, never a bare pre-existing
+QID/`{id}`/`{label}` reference — the resolver adds a `P46` ("has part")
+statement on that other item, pointing back at the node that held the
+`P33` value. This is deliberately scoped to same-tree items only: editing
+an unrelated, already-existing wiki item as a side effect would be a much
+bigger behavior change than this feature intends.
+
+The declared `pid`'s real datatype (per the directory's `properties.json`)
+must be `wikibase-item` — `loadSchemas()` rejects the schema at load time
+otherwise, with a clear error naming the offending pid — since the
+resolver always writes "the other item's QID" as that pid's value.
+
 A top-level `GET /api/schemas` lists available schemas; `GET
 /api/schemas/:id` returns one, for clients that want to build their own UI
 or validate payloads client-side before posting.
