@@ -72,6 +72,24 @@ export type QualifierSpec = z.infer<typeof qualifierSpecSchema>;
 export const rawQualifierSpecSchema = qualifierSpecSchema.omit({ datatype: true, labels: true });
 export type RawQualifierSpec = z.infer<typeof rawQualifierSpecSchema>;
 
+/**
+ * Declares a reciprocal statement the resolver adds automatically, as a
+ * second pass after the whole creation tree succeeds (DESIGN.md §6 /
+ * docs/resolver.md): whenever this property's value, on any node, resolves
+ * to the QID of *another node created in the same submission* (never a
+ * bare pre-existing QID/`{id}`/`{label}` reference — see
+ * src/resolver/impliedStatements.ts), the resolver adds a `pid` statement
+ * on that other item pointing back at the node that held this value.
+ * `pid`'s real on-wiki datatype must be `wikibase-item` — enforced at
+ * schema-load time (see loadSchemas.ts) — since the value written is
+ * always "the other item's QID".
+ */
+export const impliedStatementSchema = z.object({
+  pid: z.string().regex(/^P[1-9]\d*$/),
+});
+
+export type ImpliedStatementSpec = z.infer<typeof impliedStatementSchema>;
+
 export const propertySpecSchema = z.object({
   pid: z.string().regex(/^P[1-9]\d*$/),
   datatype: datatypeSchema,
@@ -89,6 +107,8 @@ export const propertySpecSchema = z.object({
   urlPatterns: z.array(z.string()).optional(),
   /** Qualifiers a submitted value of this property may carry (DESIGN.md §4/§6). */
   qualifiers: z.array(qualifierSpecSchema).optional(),
+  /** Reciprocal statements auto-added between same-tree items (see impliedStatementSchema above). */
+  impliedStatements: z.array(impliedStatementSchema).optional(),
 });
 
 export const itemSchemaSchema = z.object({

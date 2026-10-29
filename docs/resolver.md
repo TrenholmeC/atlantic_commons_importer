@@ -294,6 +294,39 @@ resolution are the only two steps that read from the live wiki (see
 are skipped entirely in `dryRun` mode and run immediately before creating
 each node for real — see "Dry-run / preview mode" above for the "why."
 
+## Implied statements (post-creation second pass)
+
+A property can declare `impliedStatements: [{ pid }, ...]` (enriched/validated
+at schema-load time — see `docs/schema-format.md`). Once the whole tree above
+has been created *successfully* — never after a partial failure, and never
+during `dryRun` — `resolveItem()` makes one call into
+`src/resolver/impliedStatements.ts`'s `applyImpliedStatements()`, which:
+
+1. Walks every node's claims, and for each value of a property that declares
+   `impliedStatements`, resolves that value to a concrete QID (via the same
+   `childRef`/`ref`/`resolved` logic `buildWbEditEntityClaims()` uses).
+2. Checks whether that QID is itself one of `qidByNode`'s *values* — i.e. a
+   node **created in this same submission**, not an arbitrary pre-existing
+   item merely referenced by bare QID/`{id}`/`{label}`. Only same-tree QIDs
+   qualify; this is the one check that keeps the feature from silently
+   editing an unrelated existing wiki item.
+3. For each match, calls `WikibaseApiClient.addClaims()` (an `id=<qid>`
+   `wbeditentity`, as opposed to `createItem()`'s `new=item`) to add the
+   declared `pid` on the *target* item, with the *source* node's own QID as
+   the value.
+
+A write failure here is reported non-fatally, as
+`ResolveResult.impliedStatementErrors` — never as `result.error` — since by
+the time this pass runs the main creation has already fully succeeded.
+
+In `dryRun`/preview mode, the same module's `planImpliedStatementsPreview()`
+describes what *would* be implied (keyed by nodeId, not QID, since no QIDs
+exist yet) as an `impliedStatements` array on the relevant `PreviewNode`,
+without ever calling the Wikibase client. Only `childRef`/`ref` entries can
+appear in a preview plan: a bare QID/`{id}` value's "is this actually a
+same-tree item" status can't be known before creation (see point 2 above),
+so it conservatively never previews as one.
+
 ## Partial failure
 
 `resolveItem()` never throws for a write failure (API error from

@@ -147,3 +147,54 @@ describe('WikibaseApiClient.createItem', () => {
     ).rejects.toThrow(/Invalid token/);
   });
 });
+
+describe('WikibaseApiClient.addClaims', () => {
+  it('fetches a CSRF token then posts wbeditentity against the existing item id (no "new" param)', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ query: { tokens: { csrftoken: 'csrf-token' } } }))
+      .mockResolvedValueOnce(jsonResponse({ entity: { id: 'Q500' } }));
+
+    const client = new WikibaseApiClient({ baseUrl: 'https://wiki.example', fetchImpl: vi.fn() as unknown as typeof fetch });
+    const auth = fakeAuth(fetchImpl as unknown as typeof fetch);
+
+    const claim = { mainsnak: { snaktype: 'value', property: 'P46', datavalue: { type: 'wikibase-entityid', value: { id: 'Q10' } } }, type: 'statement', rank: 'normal' };
+    await client.addClaims('Q500', { P46: [claim] }, auth, 'via atlanticcommons-importer');
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    const [, editInit] = fetchImpl.mock.calls[1];
+    const body = (editInit as RequestInit).body as URLSearchParams;
+    expect(body.get('action')).toBe('wbeditentity');
+    expect(body.get('id')).toBe('Q500');
+    expect(body.get('new')).toBeNull();
+    expect(body.get('token')).toBe('csrf-token');
+    expect(body.get('summary')).toBe('via atlanticcommons-importer');
+    const data = JSON.parse(body.get('data') as string);
+    expect(data.claims).toEqual({ P46: [claim] });
+    expect(data.labels).toBeUndefined();
+  });
+
+  it('throws a WikibaseApiError when wbeditentity returns an error', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ query: { tokens: { csrftoken: 'csrf' } } }))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'nosuchentity', info: 'No such entity' } }));
+
+    const client = new WikibaseApiClient({ baseUrl: 'https://wiki.example', fetchImpl: vi.fn() as unknown as typeof fetch });
+    const auth = fakeAuth(fetchImpl as unknown as typeof fetch);
+
+    await expect(client.addClaims('Q999', { P46: [] }, auth)).rejects.toThrow(/No such entity/);
+  });
+
+  it('throws on a non-ok HTTP response', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ query: { tokens: { csrftoken: 'csrf' } } }))
+      .mockResolvedValueOnce(jsonResponse({}, 500));
+
+    const client = new WikibaseApiClient({ baseUrl: 'https://wiki.example', fetchImpl: vi.fn() as unknown as typeof fetch });
+    const auth = fakeAuth(fetchImpl as unknown as typeof fetch);
+
+    await expect(client.addClaims('Q500', { P46: [] }, auth)).rejects.toThrow(WikibaseApiError);
+  });
+});

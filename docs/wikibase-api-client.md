@@ -55,6 +55,19 @@ and reusing a stale one across requests is a common source of
 hard-to-debug `badtoken` errors, so this trades one extra round-trip per
 write for simplicity.
 
+## `addClaims()` — editing an existing item
+
+`createItem()` is the only write method for v1's main create path (DESIGN.md
+§1 non-goals: no editing/deleting existing items *in general*). `addClaims(qid,
+claims, auth, summary?)` is a narrow, deliberate exception: a `wbeditentity`
+call against `id=<qid>` (no `new` param) that merges the given claims into
+an item that already exists — used exclusively by the resolver's
+post-creation "implied statements" pass (`docs/resolver.md`,
+`src/resolver/impliedStatements.ts`) to add a reciprocal statement on
+another item created in the *same submission*. It is never used to edit an
+arbitrary pre-existing item reached by bare QID. It reuses the same
+CSRF-token fetch `createItem()` does.
+
 ## Cookie handling for bot-password auth
 
 Node's native `fetch` (undici) has no automatic cookie jar.

@@ -179,9 +179,15 @@ value reaches its datatype parser, so any value of any datatype (not just
 an inline-created item) can be tagged and later substituted elsewhere.
 Qualifiers attach to individual values and are resolved value-only —
 never inline-created or `$ref`'d — so they never enter the dependency
-graph. A dry-run/preview mode runs the same validation with zero API
-calls; partial failures are reported (not thrown) alongside everything
-already created.
+graph. Once the whole tree has been created successfully, a second pass
+adds any schema-declared `impliedStatements` — reciprocal statements
+between two items *both created in the same submission* (e.g. a song
+"part of" an inline-created album gets a "has part" statement added back
+on that album) — reported non-fatally if a write fails, since the main
+creation has already succeeded by then; never run on a partial failure or
+during dry-run. A dry-run/preview mode runs the same validation with zero
+API calls; partial failures are reported (not thrown) alongside
+everything already created.
 
 See `docs/resolver.md` for the full algorithm, the internal node/claim
 representation, and qualifier handling.

@@ -209,4 +209,40 @@ export class WikibaseApiClient {
     }
     return { id };
   }
+
+  /**
+   * wbeditentity (id=<qid>, no `new`) — adds claims to an *existing* item,
+   * merging them into whatever claims it already has (omitting `clear`
+   * leaves everything else on the item untouched). Used by the resolver's
+   * post-creation "implied statements" pass
+   * (src/resolver/impliedStatements.ts) to add a reciprocal statement on
+   * another item created in the same submission — never intended for
+   * editing an arbitrary pre-existing item. Reuses the same CSRF-token
+   * fetch as createItem(); see docs/wikibase-api-client.md.
+   */
+  async addClaims(qid: string, claims: Record<string, unknown[]>, auth: WikibaseAuthenticator, summary?: string): Promise<void> {
+    const token = await this.getCsrfToken(auth);
+
+    const body = new URLSearchParams({
+      action: 'wbeditentity',
+      id: qid,
+      token,
+      format: 'json',
+      data: JSON.stringify({ claims }),
+    });
+    if (summary) body.set('summary', summary);
+
+    const res = await auth.fetch(this.apiUrl, {
+      method: 'POST',
+      body,
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    });
+    if (!res.ok) {
+      throw new WikibaseApiError(`wbeditentity failed: HTTP ${res.status}`);
+    }
+    const json = (await res.json()) as { error?: { code?: string; info?: string } };
+    if (json.error) {
+      throw new WikibaseApiError(`wbeditentity error: ${json.error.info ?? json.error.code ?? 'unknown error'}`);
+    }
+  }
 }

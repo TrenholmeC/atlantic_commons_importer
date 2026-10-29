@@ -18,5 +18,9 @@
   "P45": {
     "datatype": "wikibase-item",
     "labels": { "en": "instrument", "fr-ca": "instrument" }
+  },
+  "P46": {
+    "datatype": "wikibase-item",
+    "labels": { "en": "has part", "fr-ca": "a pour partie" }
   }
 }

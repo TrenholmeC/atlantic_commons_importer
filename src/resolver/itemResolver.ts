@@ -6,6 +6,12 @@ import type { PropertySpec } from '../schema/schemaTypes';
 import type { WikibaseApiClient } from '../wikibase/apiClient';
 import type { WikibaseAuthenticator } from '../wikibase/authenticator';
 import { CycleError, topologicalOrder } from './dependencyGraph';
+import {
+  applyImpliedStatements,
+  planImpliedStatementsPreview,
+  type ImpliedStatementError,
+  type ImpliedStatementPreviewEntry,
+} from './impliedStatements';
 
 export const ROOT_NODE_ID = '$root';
 const MAX_DEPTH = 10;
@@ -60,6 +66,8 @@ export interface PreviewNode {
   dependsOn: string[];
   /** Label-search values that still need `wbsearchentities` at creation time (not resolved during preview). */
   pendingLabelSearches: string[];
+  /** Implied statements (schema's `impliedStatements`) that would be added once this node's targets exist — see src/resolver/impliedStatements.ts. */
+  impliedStatements: ImpliedStatementPreviewEntry[];
 }
 
 export interface ResolveResult {
@@ -73,6 +81,8 @@ export interface ResolveResult {
   root?: string;
   /** Present when creation stopped partway through; `created` still reflects everything done so far. */
   error?: { nodeId: string; message: string };
+  /** Non-fatal: implied-statement writes (src/resolver/impliedStatements.ts) that failed after creation already fully succeeded. */
+  impliedStatementErrors?: ImpliedStatementError[];
 }
 
 /**
@@ -87,13 +97,18 @@ interface ClaimQualifier {
   entries: QualifierClaimEntry[];
 }
 
-type ClaimEntry =
+// `ClaimEntry`/`PendingNode`/`BuildContext` are exported only for
+// src/resolver/impliedStatements.ts, a sibling module within the resolver
+// that needs to read already-built node/claim data for its post-creation
+// pass — this is still "internal to the resolver module" (docs/resolver.md),
+// not part of the public API consumed outside src/resolver/.
+export type ClaimEntry =
   | { kind: 'resolved'; parsed: ParsedValue; qualifiers?: ClaimQualifier[] }
   | { kind: 'childRef'; nodeId: string; qualifiers?: ClaimQualifier[] }
   | { kind: 'ref'; refId: string; path: string; qualifiers?: ClaimQualifier[] }
   | { kind: 'label'; searchLabel: string; path: string; qualifiers?: ClaimQualifier[] };
 
-interface PendingNode {
+export interface PendingNode {
   nodeId: string;
   schemaId: string;
   labels: Record<string, string>;
@@ -127,13 +142,27 @@ function sameBinding(a: IdBinding, b: IdBinding): boolean {
   return false;
 }
 
-interface BuildContext {
+// Exported for the same reason ClaimEntry/PendingNode are — see the comment above them.
+export interface BuildContext {
   schemas: SchemaRegistry;
   nodes: Map<string, PendingNode>;
   /** local `$id` -> where it points, shared across the whole payload tree so siblings can `$ref` each other. */
   idIndex: Map<string, IdBinding>;
   fieldErrors: FieldError[];
   nextAutoId: () => string;
+}
+
+/**
+ * Does a `$ref` point at a tree node (an item), and if so which one?
+ * `IdBinding` itself stays private to this module (see the comment on
+ * `ClaimEntry`/`PendingNode`/`BuildContext` above) — this is the one bit of
+ * it `src/resolver/impliedStatements.ts` needs, since implied statements
+ * only care about item-to-item relationships: a `$ref` to a plain (non-item)
+ * value correctly reports "no target node" here, not an error.
+ */
+export function resolveRefNodeId(ctx: BuildContext, refId: string): string | undefined {
+  const binding = ctx.idIndex.get(refId);
+  return binding?.kind === 'node' ? binding.nodeId : undefined;
 }
 
 /** Registers a local `$id` -> `IdBinding`, flagging re-use of the same `$id` for a genuinely different value as a field error. */
@@ -479,10 +508,11 @@ function buildHumanSummary(ctx: BuildContext, order: string[]): string {
 }
 
 function toPreviewNodes(ctx: BuildContext, order: string[]): PreviewNode[] {
+  const impliedPlan = planImpliedStatementsPreview(ctx);
   return order.map((nodeId) => {
     const node = ctx.nodes.get(nodeId);
     if (!node) {
-      return { nodeId, schemaId: '', labels: {}, dependsOn: [], pendingLabelSearches: [] };
+      return { nodeId, schemaId: '', labels: {}, dependsOn: [], pendingLabelSearches: [], impliedStatements: [] };
     }
     const pendingLabelSearches: string[] = [];
     for (const entries of Object.values(node.claims)) {
@@ -501,6 +531,7 @@ function toPreviewNodes(ctx: BuildContext, order: string[]): PreviewNode[] {
       labels: node.labels,
       dependsOn: Array.from(node.dependsOn),
       pendingLabelSearches,
+      impliedStatements: impliedPlan.get(nodeId) ?? [],
     };
   });
 }
@@ -745,5 +776,18 @@ export async function resolveItem(deps: ResolverDeps, input: ResolveItemInput, o
     }
   }
 
-  return { dryRun: false, summary, nodes: previewNodes, created, root: qidByNode.get(ROOT_NODE_ID) };
+  // Second pass, run only once the whole tree above has been created
+  // successfully (never after a partial failure, never during dryRun — see
+  // src/resolver/impliedStatements.ts). A write failure here is reported
+  // non-fatally; the main creation already fully succeeded by this point.
+  const impliedStatementErrors = await applyImpliedStatements(ctx, qidByNode, options.auth, deps.wikibase, options.summary);
+
+  return {
+    dryRun: false,
+    summary,
+    nodes: previewNodes,
+    created,
+    root: qidByNode.get(ROOT_NODE_ID),
+    ...(impliedStatementErrors.length > 0 ? { impliedStatementErrors } : {}),
+  };
 }

@@ -51,7 +51,26 @@ const personSchema: ItemSchema = {
   ],
 };
 
-type FakeOverrides = Partial<Pick<WikibaseApiClient, 'getPropertyMetadata' | 'searchEntities' | 'createItem'>>;
+const albumSchema: ItemSchema = {
+  id: 'album',
+  label: 'Album',
+  description: 'An album.',
+  labelLanguages: ['en'],
+  instanceOf: ['Q60'],
+  properties: [
+    {
+      pid: 'P33',
+      datatype: 'wikibase-item',
+      labels: { en: 'part of' },
+      cardinality: { min: 0, max: 1 },
+      allowInlineCreation: true,
+      inlineSchema: 'album',
+      impliedStatements: [{ pid: 'P46' }],
+    },
+  ],
+};
+
+type FakeOverrides = Partial<Pick<WikibaseApiClient, 'getPropertyMetadata' | 'searchEntities' | 'createItem' | 'addClaims'>>;
 
 function fakeWikibase(overrides: FakeOverrides = {}): WikibaseApiClient {
   const base = {
@@ -59,6 +78,7 @@ function fakeWikibase(overrides: FakeOverrides = {}): WikibaseApiClient {
     getPropertyMetadata: vi.fn(async (pid: string): Promise<PropertyMetadata> => ({ pid })),
     searchEntities: vi.fn(async (): Promise<SearchHit[]> => []),
     createItem: vi.fn(async (): Promise<CreatedItem> => ({ id: 'Q999' })),
+    addClaims: vi.fn(async (): Promise<void> => undefined),
   };
   return { ...base, ...overrides } as unknown as WikibaseApiClient;
 }
@@ -73,7 +93,7 @@ function buildApp(wikibase: WikibaseApiClient, authenticated = true): Express {
       next();
     });
   }
-  app.use('/api/items', createItemsRouter(fakeRegistry([personSchema, organizationSchema]), wikibase));
+  app.use('/api/items', createItemsRouter(fakeRegistry([personSchema, organizationSchema, albumSchema]), wikibase));
   return app;
 }
 
@@ -162,5 +182,35 @@ describe('POST /api/items', () => {
 
     expect(res.status).toBe(400);
     expect(createItem).not.toHaveBeenCalled();
+  });
+
+  it('surfaces impliedStatementErrors in the JSON response alongside created/root', async () => {
+    const createItem = vi.fn().mockResolvedValueOnce({ id: 'Q200' }).mockResolvedValueOnce({ id: 'Q100' });
+    const addClaims = vi.fn().mockRejectedValueOnce(new Error('wiki unreachable'));
+    const wikibase = fakeWikibase({ createItem, addClaims });
+    const app = buildApp(wikibase);
+
+    const res = await request(app)
+      .post('/api/items')
+      .send({
+        schema: 'album',
+        labels: { en: 'Side B' },
+        properties: { P33: [{ create: { labels: { en: 'Greatest Hits' } } }] },
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.root).toBe('Q100');
+    expect(res.body.impliedStatementErrors).toEqual([{ pid: 'P46', targetQid: 'Q200', message: 'wiki unreachable' }]);
+  });
+
+  it('omits impliedStatementErrors entirely when there is nothing to report', async () => {
+    const createItem = vi.fn(async () => ({ id: 'Q42' }));
+    const wikibase = fakeWikibase({ createItem });
+    const app = buildApp(wikibase);
+
+    const res = await request(app).post('/api/items').send({ schema: 'person', labels: { en: 'Jane Doe' } });
+
+    expect(res.status).toBe(201);
+    expect(res.body.impliedStatementErrors).toBeUndefined();
   });
 });

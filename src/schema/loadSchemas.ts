@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { itemSchemaSchema, rawItemSchemaSchema, type ItemSchema, type RawQualifierSpec } from './schemaTypes';
+import { itemSchemaSchema, rawItemSchemaSchema, type ImpliedStatementSpec, type ItemSchema, type RawQualifierSpec } from './schemaTypes';
 import { loadPropertyRegistry, type PropertyRegistry } from './propertyRegistry';
 
 const PROPERTIES_FILE = 'properties.json';
@@ -14,6 +14,41 @@ function enrichQualifier(qualifier: RawQualifierSpec, registry: PropertyRegistry
     );
   }
   return { ...qualifier, datatype: definition.datatype, labels: definition.labels };
+}
+
+/**
+ * `impliedStatements` entries carry just a `pid` (no datatype/labels to
+ * enrich, unlike qualifiers) — but since the resolver always writes the
+ * *other* item's QID as that pid's value (docs/resolver.md), the declared
+ * pid's real datatype must be `wikibase-item`. Checked here, at load time,
+ * against the same directory `properties.json` qualifiers are checked
+ * against, so a schema author gets a clear error instead of a confusing
+ * live wbeditentity failure later.
+ */
+function validateImpliedStatements(
+  impliedStatements: ImpliedStatementSpec[] | undefined,
+  registry: PropertyRegistry,
+  schemaId: string,
+  propertyPid: string,
+  file: string,
+  dir: string,
+): void {
+  for (const implied of impliedStatements ?? []) {
+    const definition = registry.get(implied.pid);
+    if (!definition) {
+      throw new Error(
+        `Unknown impliedStatements property "${implied.pid}" (on property "${propertyPid}") referenced by schema "${schemaId}" in ${file} — ` +
+          `add it to ${PROPERTIES_FILE} in ${dir}.`,
+      );
+    }
+    if (definition.datatype !== 'wikibase-item') {
+      throw new Error(
+        `impliedStatements property "${implied.pid}" (on property "${propertyPid}") in schema "${schemaId}" (${file}) must have ` +
+          `datatype "wikibase-item" in ${PROPERTIES_FILE} (found "${definition.datatype}") — implied statements always write ` +
+          'the other item\'s QID as their value.',
+      );
+    }
+  }
 }
 
 export function loadSchemas(dir: string = path.join(__dirname, 'schemas')): Map<string, ItemSchema> {
@@ -33,6 +68,7 @@ export function loadSchemas(dir: string = path.join(__dirname, 'schemas')): Map<
         );
       }
       const qualifiers = prop.qualifiers?.map((q) => enrichQualifier(q, propertyRegistry, rawSchema.id, prop.pid, file, dir));
+      validateImpliedStatements(prop.impliedStatements, propertyRegistry, rawSchema.id, prop.pid, file, dir);
       return {
         ...prop,
         datatype: definition.datatype,

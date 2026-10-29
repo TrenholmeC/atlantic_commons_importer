@@ -62,6 +62,24 @@ describe('loadSchemas', () => {
       /Unknown qualifier property "P98" \(on property "P33"\).*properties\.json/,
     );
   });
+
+  it('carries impliedStatements through on the bundled schema (P33 "part of" implies P46 "has part")', () => {
+    const schemas = loadSchemas(path.join(__dirname, 'schemas'));
+    const partOf = schemas.get('song')?.properties.find((prop) => prop.pid === 'P33');
+    expect(partOf?.impliedStatements).toEqual([{ pid: 'P46' }]);
+  });
+
+  it('throws a clear error when an impliedStatements pid references a property missing from properties.json', () => {
+    expect(() => loadSchemas(path.join(__dirname, '__fixtures__', 'unknown-implied-statement-property'))).toThrow(
+      /Unknown impliedStatements property "P97" \(on property "P33"\).*properties\.json/,
+    );
+  });
+
+  it('rejects an impliedStatements pid whose real datatype is not wikibase-item', () => {
+    expect(() => loadSchemas(path.join(__dirname, '__fixtures__', 'wrong-datatype-implied-statement'))).toThrow(
+      /impliedStatements property "P34".*must have datatype "wikibase-item".*found "string"/,
+    );
+  });
 });
 
 describe('SchemaRegistry', () => {
