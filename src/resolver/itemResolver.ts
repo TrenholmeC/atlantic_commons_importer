@@ -102,13 +102,48 @@ interface PendingNode {
   dependsOn: Set<string>;
 }
 
+/**
+ * Where a local `$id` points, generalized over every way a tagged value can
+ * end up resolved (DESIGN.md §6, docs/resolver.md "Generic `$id`/`$ref`"):
+ *
+ *  - `'node'` — the `$id` tags an inline `{ create: {...} }` value, so a
+ *    `$ref` to it means "substitute this node's eventual QID" — exactly the
+ *    pre-existing item-creation mechanic, just generalized to be reached by
+ *    either the outer `$id` wrapper key or the legacy nested
+ *    `create.$id`.
+ *  - `'entry'` — the `$id` tags any other value (a plain value, or a
+ *    `{ label }` search still pending at tree-build time), identified by
+ *    *where that value's `ClaimEntry` lives* (which node, which property,
+ *    which index in that property's array) rather than by a copy of the
+ *    value itself — because a `{ label }` entry mutates in place from
+ *    `'label'` to `'resolved'` later, and the `$ref` must see that mutation,
+ *    not a stale snapshot taken at tag time.
+ */
+type IdBinding = { kind: 'node'; nodeId: string } | { kind: 'entry'; ownerNodeId: string; pid: string; index: number };
+
+function sameBinding(a: IdBinding, b: IdBinding): boolean {
+  if (a.kind === 'node' && b.kind === 'node') return a.nodeId === b.nodeId;
+  if (a.kind === 'entry' && b.kind === 'entry') return a.ownerNodeId === b.ownerNodeId && a.pid === b.pid && a.index === b.index;
+  return false;
+}
+
 interface BuildContext {
   schemas: SchemaRegistry;
   nodes: Map<string, PendingNode>;
-  /** local `$id` -> nodeId, shared across the whole payload tree so siblings can `$ref` each other. */
-  refIndex: Map<string, string>;
+  /** local `$id` -> where it points, shared across the whole payload tree so siblings can `$ref` each other. */
+  idIndex: Map<string, IdBinding>;
   fieldErrors: FieldError[];
   nextAutoId: () => string;
+}
+
+/** Registers a local `$id` -> `IdBinding`, flagging re-use of the same `$id` for a genuinely different value as a field error. */
+function registerId(ctx: BuildContext, id: string, binding: IdBinding, path: string): void {
+  const existing = ctx.idIndex.get(id);
+  if (existing && !sameBinding(existing, binding)) {
+    ctx.fieldErrors.push({ path, message: `Duplicate "$id": "${id}".` });
+    return;
+  }
+  ctx.idIndex.set(id, binding);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -181,14 +216,25 @@ async function parseQualifiers(
     const qEntries: QualifierClaimEntry[] = [];
     for (let i = 0; i < list.length; i += 1) {
       const entryPath = `${qPath}[${i}]`;
+      const rawQValue = list[i];
+
+      // "$ref" is recognized generically (see the top-level value loop
+      // below), never handed to a datatype parser — but a qualifier value
+      // is resolved value-only (DESIGN.md §6), so it's rejected here,
+      // before any parsing is attempted, exactly like { create } is.
+      if (isPlainObject(rawQValue) && '$ref' in rawQValue) {
+        ctx.fieldErrors.push({ path: entryPath, message: 'Inline item creation and "$ref" are not supported for qualifier values.' });
+        continue;
+      }
+
       let qParsed: ParsedValue;
       try {
-        qParsed = await qParser.parse(list[i], { pid: qualifierSpec.pid, property: qualifierSpec, schemas: ctx.schemas });
+        qParsed = await qParser.parse(rawQValue, { pid: qualifierSpec.pid, property: qualifierSpec, schemas: ctx.schemas });
       } catch (err) {
         ctx.fieldErrors.push({ path: entryPath, message: err instanceof Error ? err.message : String(err) });
         continue;
       }
-      if (qParsed.snakType === 'pending-create' || qParsed.snakType === 'pending-ref') {
+      if (qParsed.snakType === 'pending-create') {
         ctx.fieldErrors.push({ path: entryPath, message: 'Inline item creation and "$ref" are not supported for qualifier values.' });
         continue;
       }
@@ -274,19 +320,60 @@ async function buildTree(
       const valuePath = `${basePath}[${index}]`;
       const raw = values[index];
 
-      // A value with qualifiers is wrapped as { value, qualifiers }, detected
-      // by the presence of a "qualifiers" key — none of wikibase-item's bare
-      // shapes (QID string, { id }, { label }, { $ref }, { create }) ever use
-      // that key, so a bare value is never mistaken for the wrapper.
+      // Two generic, datatype-independent envelope keys are recognized here,
+      // before anything is handed to propSpec's datatype parser (DESIGN.md
+      // §6, docs/resolver.md "Generic $id/$ref"):
+      //
+      //  - `{ "$ref": "..." }` substitutes whatever value a matching `$id`
+      //    elsewhere in this payload resolves to — of *any* datatype, not
+      //    just wikibase-item — so it's never passed to a parser at all.
+      //  - `{ "value": ..., "$id"?: "...", "qualifiers"?: {...} }` tags
+      //    `value` (an otherwise-bare value for this property's datatype)
+      //    with a local `$id` for later `$ref` reuse, and/or attaches
+      //    qualifiers to it — the pre-existing `{ value, qualifiers }`
+      //    wrapper, now with an optional sibling `$id` key.
+      //
+      // Neither key collides with any datatype parser's own bare shapes
+      // (e.g. wikibase-item's `{ id }`/`{ label }`/`{ create }`), so a bare
+      // value is never mistaken for either wrapper.
       let rawValue: unknown = raw;
       let rawQualifiers: unknown;
-      if (isPlainObject(raw) && 'qualifiers' in raw) {
+      let localId: string | undefined;
+      let refId: string | undefined;
+
+      if (isPlainObject(raw) && '$ref' in raw) {
+        if ('value' in raw || '$id' in raw) {
+          ctx.fieldErrors.push({ path: valuePath, message: '"$ref" cannot be combined with "value" or "$id" — a $ref value stands entirely on its own.' });
+          continue;
+        }
+        if (typeof raw.$ref !== 'string' || raw.$ref.trim().length === 0) {
+          ctx.fieldErrors.push({ path: valuePath, message: '"$ref" must be a non-empty string.' });
+          continue;
+        }
+        refId = raw.$ref.trim();
+        rawQualifiers = raw.qualifiers;
+      } else if (isPlainObject(raw) && ('$id' in raw || 'qualifiers' in raw)) {
         if (!('value' in raw)) {
-          ctx.fieldErrors.push({ path: valuePath, message: 'A value with "qualifiers" must also include "value".' });
+          ctx.fieldErrors.push({ path: valuePath, message: 'A value with "$id" or "qualifiers" must also include "value".' });
           continue;
         }
         rawValue = raw.value;
         rawQualifiers = raw.qualifiers;
+        if ('$id' in raw) {
+          if (typeof raw.$id !== 'string' || raw.$id.trim().length === 0) {
+            ctx.fieldErrors.push({ path: valuePath, message: '"$id" must be a non-empty string.' });
+            continue;
+          }
+          localId = raw.$id.trim();
+        }
+      }
+
+      const qualifiers =
+        rawQualifiers === undefined ? undefined : await parseQualifiers(rawQualifiers, propSpec, ctx, valuePath);
+
+      if (refId !== undefined) {
+        entries.push({ kind: 'ref', refId, path: valuePath, qualifiers });
+        continue;
       }
 
       let parsed: ParsedValue;
@@ -297,23 +384,23 @@ async function buildTree(
         continue;
       }
 
-      const qualifiers =
-        rawQualifiers === undefined ? undefined : await parseQualifiers(rawQualifiers, propSpec, ctx, valuePath);
-
       if (parsed.snakType === 'value' || parsed.snakType === 'somevalue' || parsed.snakType === 'novalue') {
+        const entryIndex = entries.length;
         entries.push({ kind: 'resolved', parsed, qualifiers });
+        if (localId) registerId(ctx, localId, { kind: 'entry', ownerNodeId: nodeId, pid: propSpec.pid, index: entryIndex }, valuePath);
       } else if (parsed.snakType === 'pending-create') {
         const createSpec = parsed.createSpec;
         if (!createSpec) {
           ctx.fieldErrors.push({ path: valuePath, message: 'Internal error: pending-create value missing createSpec.' });
           continue;
         }
-        const childNodeId = createSpec.localId ?? ctx.nextAutoId();
-        if (createSpec.localId) {
-          if (ctx.refIndex.has(createSpec.localId) && ctx.refIndex.get(createSpec.localId) !== childNodeId) {
-            ctx.fieldErrors.push({ path: valuePath, message: `Duplicate "$id": "${createSpec.localId}".` });
-          }
-          ctx.refIndex.set(createSpec.localId, childNodeId);
+        // The outer `{ "$id": ... }` wrapper key and the legacy nested
+        // `create.$id` both tag "this created item" the same way — the
+        // outer key wins if (unusually) both are present on the same value.
+        const effectiveLocalId = localId ?? createSpec.localId;
+        const childNodeId = effectiveLocalId ?? ctx.nextAutoId();
+        if (effectiveLocalId) {
+          registerId(ctx, effectiveLocalId, { kind: 'node', nodeId: childNodeId }, valuePath);
         }
         dependsOn.add(childNodeId);
         entries.push({ kind: 'childRef', nodeId: childNodeId, qualifiers });
@@ -325,10 +412,10 @@ async function buildTree(
           valuePath,
           depth + 1,
         );
-      } else if (parsed.snakType === 'pending-ref') {
-        entries.push({ kind: 'ref', refId: parsed.refId ?? '', path: valuePath, qualifiers });
       } else if (parsed.snakType === 'pending-label') {
+        const entryIndex = entries.length;
         entries.push({ kind: 'label', searchLabel: parsed.searchLabel ?? '', path: valuePath, qualifiers });
+        if (localId) registerId(ctx, localId, { kind: 'entry', ownerNodeId: nodeId, pid: propSpec.pid, index: entryIndex }, valuePath);
       }
     }
 
@@ -348,17 +435,29 @@ async function buildTree(
   ctx.nodes.set(nodeId, { nodeId, schemaId, labels, descriptions, claims, dependsOn });
 }
 
-/** Resolves every `$ref` claim to the nodeId its `$id` maps to, adding the missing dependency edge. */
+/**
+ * Resolves every `$ref` claim to the node its `$id` binding depends on,
+ * adding the missing dependency edge so that node is fully resolved
+ * (created, if it's an inline item; label-resolved, if it's a `{ label }`
+ * value) before whatever holds the `$ref` is built. No edge is added when
+ * the binding lives on the *same* node as the `$ref` itself — ordering
+ * within one node is already guaranteed by `resolveLabelClaims` running
+ * entirely before `buildWbEditEntityClaims` for that node (see docs/resolver.md),
+ * and adding a self-edge here would make `topologicalOrder()` see a
+ * (spurious) cycle.
+ */
 function resolveRefs(ctx: BuildContext): void {
   for (const node of ctx.nodes.values()) {
     for (const entries of Object.values(node.claims)) {
       for (const entry of entries) {
-        if (entry.kind === 'ref') {
-          const targetNodeId = ctx.refIndex.get(entry.refId);
-          if (!targetNodeId) {
-            ctx.fieldErrors.push({ path: entry.path, message: `Unresolved "$ref": "${entry.refId}" (no matching "$id" found in this payload).` });
-            continue;
-          }
+        if (entry.kind !== 'ref') continue;
+        const binding = ctx.idIndex.get(entry.refId);
+        if (!binding) {
+          ctx.fieldErrors.push({ path: entry.path, message: `Unresolved "$ref": "${entry.refId}" (no matching "$id" found in this payload).` });
+          continue;
+        }
+        const targetNodeId = binding.kind === 'node' ? binding.nodeId : binding.ownerNodeId;
+        if (targetNodeId !== node.nodeId) {
           node.dependsOn.add(targetNodeId);
         }
       }
@@ -466,7 +565,59 @@ function buildQualifierSnaks(qualifier: ClaimQualifier): unknown[] {
   });
 }
 
-function buildWbEditEntityClaims(node: PendingNode, qidByNode: Map<string, string>, refIndex: Map<string, string>): Record<string, unknown[]> {
+/**
+ * Resolves a `$ref` entry to a concrete `{ snakType, dataValue }`, generalized
+ * over every kind of value an `$id` can have tagged (docs/resolver.md
+ * "Generic $id/$ref"):
+ *
+ *  - a `'node'` binding (an inline-created item, tagged either via the outer
+ *    `$id` wrapper or the legacy nested `create.$id`) resolves via
+ *    `qidByNode`, exactly as before.
+ *  - an `'entry'` binding resolves by reading *the current state* of the
+ *    origin `ClaimEntry` it points at — which, by the time any node's claims
+ *    are built, is guaranteed to be `'resolved'` (a plain value resolves
+ *    immediately at tree-build time; a `{ label }` value is mutated to
+ *    `'resolved'` by `resolveLabelClaims` before `buildWbEditEntityClaims`
+ *    runs for its owning node — see the dependency edge `resolveRefs` adds,
+ *    and the same-node ordering guarantee it relies on when it doesn't).
+ *    A `'childRef'` origin (an `$id`-tagged value that is itself a nested
+ *    `{ create }`, reached only if some caller registered it as an 'entry'
+ *    binding rather than 'node') is handled the same way as a direct
+ *    `childRef` entry, for robustness.
+ */
+function resolveRefToSnak(
+  ctx: BuildContext,
+  qidByNode: Map<string, string>,
+  refId: string,
+  dependentNodeId: string,
+): { snakType: SnakType; dataValue?: { type: string; value: unknown } } {
+  const binding = ctx.idIndex.get(refId);
+  if (!binding) {
+    throw new Error(`Internal error: "$ref" "${refId}" was not resolved before "${dependentNodeId}".`);
+  }
+
+  if (binding.kind === 'node') {
+    const qid = qidByNode.get(binding.nodeId);
+    if (!qid) throw new Error(`Internal error: "$ref" "${refId}" (dependency "${binding.nodeId}") was not created before "${dependentNodeId}".`);
+    return { snakType: 'value', dataValue: { type: 'wikibase-entityid', value: { id: qid } } };
+  }
+
+  const originEntry = ctx.nodes.get(binding.ownerNodeId)?.claims[binding.pid]?.[binding.index];
+  if (!originEntry) {
+    throw new Error(`Internal error: "$ref" "${refId}" origin entry is missing.`);
+  }
+  if (originEntry.kind === 'resolved') {
+    return { snakType: originEntry.parsed.snakType, dataValue: originEntry.parsed.dataValue };
+  }
+  if (originEntry.kind === 'childRef') {
+    const qid = qidByNode.get(originEntry.nodeId);
+    if (!qid) throw new Error(`Internal error: "$ref" "${refId}" (dependency "${originEntry.nodeId}") was not created before "${dependentNodeId}".`);
+    return { snakType: 'value', dataValue: { type: 'wikibase-entityid', value: { id: qid } } };
+  }
+  throw new Error(`Internal error: "$ref" "${refId}" was not resolved before "${dependentNodeId}".`);
+}
+
+function buildWbEditEntityClaims(node: PendingNode, qidByNode: Map<string, string>, ctx: BuildContext): Record<string, unknown[]> {
   const claims: Record<string, unknown[]> = {};
   for (const [pid, entries] of Object.entries(node.claims)) {
     claims[pid] = entries.map((entry) => {
@@ -481,10 +632,9 @@ function buildWbEditEntityClaims(node: PendingNode, qidByNode: Map<string, strin
         if (!qid) throw new Error(`Internal error: dependency "${entry.nodeId}" was not created before "${node.nodeId}".`);
         dataValue = { type: 'wikibase-entityid', value: { id: qid } };
       } else if (entry.kind === 'ref') {
-        const targetNodeId = refIndex.get(entry.refId);
-        const qid = targetNodeId ? qidByNode.get(targetNodeId) : undefined;
-        if (!qid) throw new Error(`Internal error: "$ref" "${entry.refId}" was not resolved before "${node.nodeId}".`);
-        dataValue = { type: 'wikibase-entityid', value: { id: qid } };
+        const snak = resolveRefToSnak(ctx, qidByNode, entry.refId, node.nodeId);
+        snakType = snak.snakType;
+        dataValue = snak.dataValue;
       } else {
         throw new Error(`Internal error: unresolved label claim on ${pid}.`);
       }
@@ -524,7 +674,7 @@ export async function resolveItem(deps: ResolverDeps, input: ResolveItemInput, o
   const ctx: BuildContext = {
     schemas: deps.schemas,
     nodes: new Map(),
-    refIndex: new Map(),
+    idIndex: new Map(),
     fieldErrors: [],
     nextAutoId: makeAutoIdFactory(),
   };
@@ -578,7 +728,7 @@ export async function resolveItem(deps: ResolverDeps, input: ResolveItemInput, o
 
     let claims: Record<string, unknown[]>;
     try {
-      claims = buildWbEditEntityClaims(node, qidByNode, ctx.refIndex);
+      claims = buildWbEditEntityClaims(node, qidByNode, ctx);
     } catch (err) {
       return { dryRun: false, summary, nodes: previewNodes, created, error: { nodeId, message: err instanceof Error ? err.message : String(err) } };
     }

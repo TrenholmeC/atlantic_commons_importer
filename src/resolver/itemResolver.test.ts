@@ -80,6 +80,18 @@ const personSchema: ItemSchema = {
       labels: { en: 'required escort' },
       cardinality: { min: 1, max: 1 },
     },
+    {
+      pid: 'P30',
+      datatype: 'string',
+      labels: { en: 'note' },
+      cardinality: { min: 0, max: null },
+    },
+    {
+      pid: 'P31',
+      datatype: 'string',
+      labels: { en: 'alias note' },
+      cardinality: { min: 0, max: null },
+    },
   ],
 };
 
@@ -522,5 +534,207 @@ describe('resolveItem — partial failure reporting', () => {
     );
 
     expect(result.error?.message).toMatch(/Jordan/);
+  });
+});
+
+describe('resolveItem — generic $id/$ref (any datatype, not just wikibase-item)', () => {
+  it('reuses a plain string value tagged with $id, via $ref on a different property', async () => {
+    const createItem = vi.fn(async (..._args: unknown[]) => ({ id: 'Q42' }));
+    deps.wikibase = fakeWikibase({ createItem });
+
+    await resolveItem(
+      deps,
+      {
+        schemaId: 'person',
+        payload: {
+          labels: { en: 'Jane Doe' },
+          properties: {
+            P26: ['Q1'],
+            P30: [{ $id: 'note1', value: 'hello world' }],
+            P31: [{ $ref: 'note1' }],
+          },
+        },
+      },
+      { dryRun: false, auth: fakeAuth() },
+    );
+
+    const [payload] = createItem.mock.calls[0] as [{ claims: Record<string, unknown[]> }];
+    expect(payload.claims.P30[0]).toEqual({
+      mainsnak: { snaktype: 'value', property: 'P30', datavalue: { type: 'string', value: 'hello world' } },
+      type: 'statement',
+      rank: 'normal',
+    });
+    expect(payload.claims.P31[0]).toEqual({
+      mainsnak: { snaktype: 'value', property: 'P31', datavalue: { type: 'string', value: 'hello world' } },
+      type: 'statement',
+      rank: 'normal',
+    });
+  });
+
+  it('reuses a { label }-resolved value via $ref, resolving to the same QID, and only searches once', async () => {
+    const searchEntities = vi.fn(async (..._args: unknown[]) => [{ id: 'Q-boi', label: 'Bedford Institute' }]);
+    const createItem = vi.fn(async (..._args: unknown[]) => ({ id: 'Q42' }));
+    deps.wikibase = fakeWikibase({ searchEntities, createItem });
+
+    const result = await resolveItem(
+      deps,
+      {
+        schemaId: 'person',
+        payload: {
+          labels: { en: 'Jane Doe' },
+          properties: {
+            P26: ['Q1'],
+            P18: [{ $id: 'emp1', value: { label: 'Bedford Institute' } }],
+            P20: [{ $ref: 'emp1' }],
+          },
+        },
+      },
+      { dryRun: false, auth: fakeAuth() },
+    );
+
+    expect(result.error).toBeUndefined();
+    expect(searchEntities).toHaveBeenCalledTimes(1); // resolved once, reused via $ref, not searched again
+    const [payload] = createItem.mock.calls[0] as [{ claims: Record<string, Array<{ mainsnak: { datavalue: { value: { id: string } } } }>> }];
+    expect(payload.claims.P18[0].mainsnak.datavalue.value.id).toBe('Q-boi');
+    expect(payload.claims.P20[0].mainsnak.datavalue.value.id).toBe('Q-boi');
+  });
+
+  it('does not attempt a $ref to a pending { label } value during dry-run preview', async () => {
+    const searchEntities = vi.fn(async (..._args: unknown[]) => [{ id: 'Q-boi', label: 'Bedford Institute' }]);
+    deps.wikibase = fakeWikibase({ searchEntities });
+
+    const result = await resolveItem(
+      deps,
+      {
+        schemaId: 'person',
+        payload: {
+          labels: { en: 'Jane Doe' },
+          properties: {
+            P26: ['Q1'],
+            P18: [{ $id: 'emp1', value: { label: 'Bedford Institute' } }],
+            P20: [{ $ref: 'emp1' }],
+          },
+        },
+      },
+      { dryRun: true },
+    );
+
+    expect(result.dryRun).toBe(true);
+    expect(searchEntities).not.toHaveBeenCalled();
+    expect(result.nodes[0].pendingLabelSearches).toContain('Bedford Institute');
+  });
+
+  it('reuses an inline-created sub-item via $ref from a sibling node (not the node that created it)', async () => {
+    const createItem = vi
+      .fn()
+      .mockResolvedValueOnce({ id: 'Q-shared' })
+      .mockResolvedValueOnce({ id: 'Q-orgA' })
+      .mockResolvedValueOnce({ id: 'Q-orgB' })
+      .mockResolvedValueOnce({ id: 'Q-person' });
+    deps.wikibase = fakeWikibase({ createItem });
+
+    const result = await resolveItem(
+      deps,
+      {
+        schemaId: 'person',
+        payload: {
+          labels: { en: 'Jane Doe' },
+          properties: {
+            P26: ['Q1'],
+            P18: [
+              {
+                create: {
+                  schema: 'organization',
+                  labels: { en: 'Org A' },
+                  properties: { P23: [{ create: { $id: 'orgShared', labels: { en: 'Shared Org' } } }] },
+                },
+              },
+              {
+                // Org B never creates orgShared itself — it only $refs the
+                // copy Org A (a *different* node) created.
+                create: {
+                  schema: 'organization',
+                  labels: { en: 'Org B' },
+                  properties: { P23: [{ $ref: 'orgShared' }] },
+                },
+              },
+            ],
+          },
+        },
+      },
+      { dryRun: false, auth: fakeAuth() },
+    );
+
+    expect(result.error).toBeUndefined();
+    expect(createItem).toHaveBeenCalledTimes(4); // orgShared created once, then Org A, Org B, person
+
+    const orgAPayload = createItem.mock.calls[1][0] as { claims: Record<string, unknown[]> };
+    const orgBPayload = createItem.mock.calls[2][0] as { claims: Record<string, unknown[]> };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((orgAPayload.claims.P23[0] as any).mainsnak.datavalue.value.id).toBe('Q-shared');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((orgBPayload.claims.P23[0] as any).mainsnak.datavalue.value.id).toBe('Q-shared');
+  });
+
+  it('rejects a $ref to a $id that does not exist, with a clear field error', async () => {
+    const err = await expectValidationError(deps, {
+      schemaId: 'person',
+      payload: { labels: { en: 'Jane' }, properties: { P26: ['Q1'], P30: [{ $ref: 'nope' }] } },
+    });
+    expect(err.fields.some((f) => f.message.includes('Unresolved "$ref"') && f.message.includes('nope'))).toBe(true);
+  });
+
+  it('accepts a value combining $id, value, and qualifiers in one wrapper, and lets a bare $ref reuse just the value (not the qualifiers)', async () => {
+    const createItem = vi.fn(async (..._args: unknown[]) => ({ id: 'Q42' }));
+    deps.wikibase = fakeWikibase({ createItem });
+
+    await resolveItem(
+      deps,
+      {
+        schemaId: 'person',
+        payload: {
+          labels: { en: 'Jane Doe' },
+          properties: {
+            P26: ['Q1'],
+            P18: [{ $id: 'empX', value: 'Q100', qualifiers: { P27: ['Lead'] } }],
+            P20: [{ $ref: 'empX' }],
+          },
+        },
+      },
+      { dryRun: false, auth: fakeAuth() },
+    );
+
+    const [payload] = createItem.mock.calls[0] as [{ claims: Record<string, unknown[]> }];
+    expect(payload.claims.P18[0]).toEqual({
+      mainsnak: { snaktype: 'value', property: 'P18', datavalue: { type: 'wikibase-entityid', value: { id: 'Q100' } } },
+      type: 'statement',
+      rank: 'normal',
+      qualifiers: { P27: [{ snaktype: 'value', property: 'P27', datavalue: { type: 'string', value: 'Lead' } }] },
+      'qualifiers-order': ['P27'],
+    });
+    expect(payload.claims.P20[0]).toEqual({
+      mainsnak: { snaktype: 'value', property: 'P20', datavalue: { type: 'wikibase-entityid', value: { id: 'Q100' } } },
+      type: 'statement',
+      rank: 'normal',
+    });
+  });
+
+  it('rejects "$ref" combined with "value" or "$id" on the same entry', async () => {
+    const err = await expectValidationError(deps, {
+      schemaId: 'person',
+      payload: { labels: { en: 'Jane' }, properties: { P26: ['Q1'], P30: [{ $ref: 'x', value: 'y' }] } },
+    });
+    expect(err.fields.some((f) => f.message.includes('cannot be combined'))).toBe(true);
+  });
+
+  it('rejects a duplicate $id pointing at two different values', async () => {
+    const err = await expectValidationError(deps, {
+      schemaId: 'person',
+      payload: {
+        labels: { en: 'Jane' },
+        properties: { P26: ['Q1'], P30: [{ $id: 'dup', value: 'a' }], P31: [{ $id: 'dup', value: 'b' }] },
+      },
+    });
+    expect(err.fields.some((f) => f.message.includes('Duplicate "$id"'))).toBe(true);
   });
 });

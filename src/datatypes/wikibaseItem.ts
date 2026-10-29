@@ -110,20 +110,12 @@ export const wikibaseItemParser: DatatypeParser = {
 
     if (!isPlainObject(raw)) {
       throw new ValidationError(
-        `Expected a QID string, { id }, { label }, { "$ref" }, or { create } for ${ctx.pid}.`,
+        `Expected a QID string, { id }, { label }, or { create } for ${ctx.pid}. (A generic "$ref" wrapper is handled by the resolver, not this parser — see docs/resolver.md.)`,
       );
     }
 
     if (typeof raw.id === 'string') {
       return parseQid(raw.id, ctx);
-    }
-
-    if (typeof raw.$ref === 'string') {
-      const refId = raw.$ref.trim();
-      if (!refId) {
-        throw new ValidationError(`"$ref" must be a non-empty string for ${ctx.pid}.`);
-      }
-      return { snakType: 'pending-ref', refId };
     }
 
     if (typeof raw.label === 'string') {
@@ -139,7 +131,7 @@ export const wikibaseItemParser: DatatypeParser = {
     }
 
     throw new ValidationError(
-      `Expected a QID string, { id }, { label }, { "$ref" }, or { create } for ${ctx.pid}.`,
+      `Expected a QID string, { id }, { label }, or { create } for ${ctx.pid}. (A generic "$ref" wrapper is handled by the resolver, not this parser — see docs/resolver.md.)`,
     );
   },
 
@@ -153,9 +145,6 @@ export const wikibaseItemParser: DatatypeParser = {
     }
     if (value.snakType === 'pending-label') {
       return `(resolve by label: "${value.searchLabel ?? ''}")`;
-    }
-    if (value.snakType === 'pending-ref') {
-      return `(reference: $${value.refId ?? ''})`;
     }
     return '';
   },

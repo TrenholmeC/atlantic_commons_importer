@@ -154,6 +154,37 @@ created or `$ref`'d** (see `docs/resolver.md`) — this is deliberate, to
 keep qualifier values out of the resolver's dependency graph entirely;
 see DESIGN.md §13.
 
+## Generic `$id`/`$ref`
+
+A top-level (non-qualifier) value of *any* property, of *any* datatype,
+can be tagged with a local `$id` for reuse elsewhere in the same payload,
+and substituted back in via `$ref` — this used to be a `wikibase-item`-only
+mechanic (for sharing one inline-created sub-item across properties) but
+is now generic, detected by the resolver itself rather than by any one
+datatype parser:
+
+```jsonc
+"P40": [{ "$id": "orcid1", "value": "0000-0001-2345-6789" }],
+"P41": [{ "$ref": "orcid1" }]
+```
+
+`$id` composes with the `{ value, qualifiers }` wrapper above — a value
+can carry both at once:
+
+```jsonc
+"P26": [
+  { "$id": "perf1", "value": "Q100", "qualifiers": { "P45": ["Q200"] } }
+]
+```
+
+`wikibase-item`'s inline creation (`{ create: {...} }`, including its own
+local `$id`/`$ref` reuse for sharing one created sub-item across
+properties) is unchanged and still works exactly as documented above — it
+is simply the one case where the tagged `value` happens to be a `{ create
+}` object instead of a plain value or a `{ label }` search. See
+`docs/resolver.md` for the full mechanics (the `$id` registry, dependency
+ordering, and why a same-node `$ref` needs no dependency edge).
+
 A top-level `GET /api/schemas` lists available schemas; `GET
 /api/schemas/:id` returns one, for clients that want to build their own UI
 or validate payloads client-side before posting.
