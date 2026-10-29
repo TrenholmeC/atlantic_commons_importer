@@ -1,0 +1,35 @@
+{
+  "id": "album",
+  "label": "Album",
+  "description": "A collection of co-released songs.",
+  "labelLanguages": ["en", "fr-ca"],
+  "instanceOf": ["Q1056"],
+  "properties": [
+    {
+      "pid": "P26",
+      "cardinality": { "min": 1, "max": 1 }
+    },
+    {
+      "pid": "P32",
+      "cardinality": { "min": 0, "max": null },
+      "allowInlineCreation": true,
+      "inlineSchema": "song",
+      "qualifiers": [
+        {
+          "pid": "P34",
+          "cardinality": { "min": 1, "max": 1 }
+        }
+      ]
+    }
+  ],
+  "impliedStatements": [
+    {
+      "pid": "P33",
+      "subjectRef": "P32",
+      "valueRef": "$self",
+      "qualifiers": [
+        { "pid": "P34", "valueRef": "P32.P34" }
+      ]
+    }
+  ]
+}

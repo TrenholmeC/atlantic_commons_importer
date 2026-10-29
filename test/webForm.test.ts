@@ -125,11 +125,9 @@ describe('web form routes', () => {
     expect(res.text).toContain('name="properties[P33][0][value]"');
     expect(res.text).toMatch(/<fieldset class="qualifiers">/);
     expect(res.text).toMatch(/data-i18n="qualifiersLegend"/);
-    // P34 itself is repeatable (cardinality.max === null), so it gets its
-    // own nested repeat-group/template/add-button, namespaced so it can't
-    // collide with any top-level property's own repeat-group of the same pid.
-    expect(res.text).toMatch(/repeat-group" data-pid="P33-q-P34"/);
-    expect(res.text).toMatch(/<template data-pid="P33-q-P34">/);
+    // P34 itself is non-repeatable (cardinality { min: 1, max: 1 }), so it
+    // renders a single value-row with no nested repeat-group/template.
+    expect(res.text).not.toMatch(/repeat-group" data-pid="P33-q-P34"/);
     expect(res.text).toContain('name="properties[P33][0][qualifiers][P34][]"');
   });
 
@@ -316,5 +314,88 @@ describe('web form routes', () => {
     // invented itself).
     expect(postRes.status).toBe(404);
     expect(postRes.text).toContain('Submission failed');
+  });
+
+  describe('inline item creation (album "has part" -> inline song)', () => {
+    it('renders the existing/create-new toggle, a nested song sub-form, and the row\'s own qualifier', async () => {
+      const { app } = buildTestApp();
+      const res = await request(app).get('/items/new/album');
+
+      expect(res.status).toBe(200);
+      // The toggle itself, defaulting to "existing item".
+      expect(res.text).toContain('name="inline-toggle-P32-0" value="existing" checked');
+      expect(res.text).toContain('name="inline-toggle-P32-0" value="create"');
+      expect(res.text).toContain('name="properties[P32][0][value]"');
+      // The nested song sub-form, capped at one level (its own "part of"
+      // never gets its own inline-create toggle, just a plain input).
+      expect(res.text).toContain('data-role="inline-create-form"');
+      expect(res.text).toContain('name="properties[P32][0][create][labels][en]"');
+      expect(res.text).toContain('name="properties[P32][0][create][properties][P33][0][value]"');
+      expect(res.text).not.toContain('inline-toggle-P32-0-create');
+      // The outer "has part" row's own qualifier (series ordinal).
+      expect(res.text).toContain('name="properties[P32][0][qualifiers][P34][]"');
+    });
+
+    it('is repeatable: pre-renders one row with a growable template carrying the same toggle/qualifier markup', async () => {
+      const { app } = buildTestApp();
+      const res = await request(app).get('/items/new/album');
+
+      expect(res.text).toMatch(/repeat-group" data-pid="P32" data-next-index="1"/);
+      expect(res.text).toMatch(/<template data-pid="P32">/);
+      // The template uses the clone-time placeholder, not a real index.
+      expect(res.text).toContain('name="inline-toggle-P32-__IDX__"');
+      expect(res.text).toContain('name="properties[P32][__IDX__][value]"');
+      expect(res.text).toContain('name="properties[P32][__IDX__][qualifiers][P34][]"');
+    });
+
+    it('builds a { create: {...} } value when the inline-create sub-form has a label, on a no-JS POST', async () => {
+      const { app, getCapturedPayload } = buildTestApp();
+      const agent = request.agent(app);
+
+      const getRes = await agent.get('/items/new/album');
+      const csrfToken = extractCsrfToken(getRes.text);
+
+      const postRes = await agent.post('/items/new/album').type('form').send({
+        _csrf: csrfToken,
+        'labels[en]': 'Example Album',
+        'properties[P26][]': 'Q1',
+        'properties[P32][0][value]': '',
+        'properties[P32][0][create][labels][en]': 'New Song',
+        'properties[P32][0][create][properties][P33][0][value]': 'Q2',
+        'properties[P32][0][create][properties][P33][0][qualifiers][P34][]': '',
+        'properties[P32][0][create][properties][P26][]': 'Q1',
+        'properties[P32][0][qualifiers][P34][]': '1',
+      });
+
+      expect(postRes.status).toBe(201);
+      const payload = getCapturedPayload() as { properties: Record<string, unknown> };
+      expect(payload.properties.P32).toEqual([
+        {
+          value: { create: { labels: { en: 'New Song' }, properties: { P33: ['Q2'], P26: ['Q1'] } } },
+          qualifiers: { P34: ['1'] },
+        },
+      ]);
+    });
+
+    it('falls back to the plain existing-item value when the inline-create sub-form has no label', async () => {
+      const { app, getCapturedPayload } = buildTestApp();
+      const agent = request.agent(app);
+
+      const getRes = await agent.get('/items/new/album');
+      const csrfToken = extractCsrfToken(getRes.text);
+
+      const postRes = await agent.post('/items/new/album').type('form').send({
+        _csrf: csrfToken,
+        'labels[en]': 'Example Album',
+        'properties[P26][]': 'Q1',
+        'properties[P32][0][value]': 'Q500',
+        'properties[P32][0][create][labels][en]': '',
+        'properties[P32][0][qualifiers][P34][]': '3',
+      });
+
+      expect(postRes.status).toBe(201);
+      const payload = getCapturedPayload() as { properties: Record<string, unknown> };
+      expect(payload.properties.P32).toEqual([{ value: 'Q500', qualifiers: { P34: ['3'] } }]);
+    });
   });
 });

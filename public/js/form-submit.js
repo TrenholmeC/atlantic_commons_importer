@@ -103,15 +103,63 @@
       });
   }
 
+  // Mirrors formPayload.ts's isWrapperObject(): "create" alone isn't enough
+  // to mean "this is our row wrapper" — a bare { create: {...} } can
+  // legitimately appear as a value in its own right. The form always
+  // submits its existing-item "value" input alongside "create", even in
+  // create-mode, so only that combination is unambiguous.
   function isWrapperObject(value) {
-    return typeof value === 'object' && value !== null && !Array.isArray(value) && 'qualifiers' in value;
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+    return 'qualifiers' in value || ('create' in value && 'value' in value);
+  }
+
+  function normalizeLangMap(raw) {
+    var out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    Object.keys(raw).forEach(function (lang) {
+      var v = raw[lang];
+      if (typeof v === 'string' && v.trim().length > 0) out[lang] = v.trim();
+    });
+    return out;
+  }
+
+  // Mirrors formPayload.ts's normalizeInlineCreate(): recognizes an
+  // allowInlineCreation field's inline-create sub-form (docs/web-form.md
+  // "Inline item creation") and, if it has a label, builds the
+  // { create: {...} } value the resolver already recognizes; otherwise
+  // returns undefined so the caller falls back to the row's plain value.
+  function normalizeInlineCreate(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+
+    var labels = normalizeLangMap(raw.labels);
+    if (Object.keys(labels).length === 0) return undefined;
+
+    var descriptions = normalizeLangMap(raw.descriptions);
+    var properties = {};
+    if (raw.properties && typeof raw.properties === 'object') {
+      Object.keys(raw.properties).forEach(function (pid) {
+        // A nested property can itself be qualified (e.g. song's own "part
+        // of" when creating a song inline under an album), so it needs the
+        // same { value, qualifiers } unwrapping/collapsing
+        // normalizePropertyValues() does for a top-level property.
+        var cleaned = normalizePropertyValues(raw.properties[pid]);
+        if (cleaned.length > 0) properties[pid] = cleaned;
+      });
+    }
+
+    var create = { labels: labels };
+    if (Object.keys(descriptions).length > 0) create.descriptions = descriptions;
+    if (Object.keys(properties).length > 0) create.properties = properties;
+    return { create: create };
   }
 
   // Mirrors formPayload.ts's normalizePropertyValues(): recognizes the
   // qualified-value wrapper { value, qualifiers } (DESIGN.md §4/§6),
   // cleaning the wrapped value and each qualifier's own values the same
   // way a bare value would be, and collapsing to a bare value if every
-  // qualifier ends up empty.
+  // qualifier ends up empty. A wrapper's "create" key (see
+  // normalizeInlineCreate above) takes priority over its plain "value"
+  // when it has a usable label.
   function normalizePropertyValues(raw) {
     if (raw === undefined || raw === null) return [];
     var arr = Array.isArray(raw) ? raw : [raw];
@@ -127,8 +175,15 @@
         return;
       }
 
-      var value = typeof entry.value === 'string' ? entry.value.trim() : entry.value;
-      if (typeof value === 'string' && value.length === 0) return;
+      var inlineCreate = normalizeInlineCreate(entry.create);
+      var value;
+      if (inlineCreate) {
+        value = inlineCreate;
+      } else {
+        var trimmedValue = typeof entry.value === 'string' ? entry.value.trim() : entry.value;
+        if (typeof trimmedValue === 'string' && trimmedValue.length === 0) return;
+        value = trimmedValue;
+      }
 
       var qualifiers = {};
       if (entry.qualifiers && typeof entry.qualifiers === 'object') {
@@ -139,16 +194,6 @@
       }
 
       out.push(Object.keys(qualifiers).length > 0 ? { value: value, qualifiers: qualifiers } : value);
-    });
-    return out;
-  }
-
-  function normalizeLangMap(raw) {
-    var out = {};
-    if (!raw || typeof raw !== 'object') return out;
-    Object.keys(raw).forEach(function (lang) {
-      var v = raw[lang];
-      if (typeof v === 'string' && v.trim().length > 0) out[lang] = v.trim();
     });
     return out;
   }

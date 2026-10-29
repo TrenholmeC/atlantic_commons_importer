@@ -89,6 +89,26 @@ label {
   background: #fafafa;
 }
 
+.inline-create-option {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  flex: 1;
+}
+
+.inline-create-option input[type='text'],
+.inline-create-option input[type='number'],
+.inline-create-option input[type='date'] {
+  flex: 1;
+}
+
+.inline-create-form {
+  margin-top: 0.5rem;
+  margin-left: 1rem;
+  background: #f3f6fb;
+}
+
 .qualifier-group {
   margin-bottom: 0.75rem;
   font-size: 0.95em;

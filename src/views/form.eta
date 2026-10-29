@@ -38,92 +38,14 @@
       <% }); %>
     </fieldset>
 
-    <% it.fields.forEach(function(field){ %>
-    <fieldset data-pid="<%= field.pid %>" data-repeatable="<%= field.repeatable ? '1' : '0' %>">
-      <legend>
-        <span data-label-en="<%= field.labels.en %>" data-label-fr-ca="<%= field.labels['fr-ca'] || '' %>"><%= field.labels[it.lang] || field.labels.en %></span>
-        (<%= field.pid %>)<% if (field.cardinality.min > 0) { %> *<% } %>
-      </legend>
-
-      <% if (!field.repeatable && field.qualifierFields.length > 0) { %>
-        <div class="value-row">
-          <input
-            type="<%= field.formInputType === 'number' ? 'number' : (field.formInputType === 'date' ? 'date' : 'text') %>"
-            name="properties[<%= field.pid %>][0][value]"
-            <% if (field.cardinality.min > 0) { %>required<% } %>
-          />
-        </div>
-        <fieldset class="qualifiers">
-          <legend data-i18n="qualifiersLegend"><%= it.t('qualifiersLegend') %></legend>
-          <% field.qualifierFields.forEach(function(q){ %>
-          <% var qGroupId = field.pid + '-q-' + q.pid; %>
-          <fieldset class="qualifier-group">
-            <legend>
-              <span data-label-en="<%= q.labels.en %>" data-label-fr-ca="<%= q.labels['fr-ca'] || '' %>"><%= q.labels[it.lang] || q.labels.en %></span>
-              (<%= q.pid %>)
-            </legend>
-            <% if (!q.repeatable) { %>
-              <div class="value-row">
-                <input type="text" name="properties[<%= field.pid %>][0][qualifiers][<%= q.pid %>][]" />
-              </div>
-            <% } else { %>
-              <div class="repeat-group" data-pid="<%= qGroupId %>">
-                <% for (let i = 0; i < q.initialSlots; i++) { %>
-                <div class="value-row">
-                  <input type="text" name="properties[<%= field.pid %>][0][qualifiers][<%= q.pid %>][]" />
-                </div>
-                <% } %>
-              </div>
-              <template data-pid="<%= qGroupId %>">
-                <div class="value-row">
-                  <input type="text" name="properties[<%= field.pid %>][0][qualifiers][<%= q.pid %>][]" />
-                  <button type="button" class="remove-value-btn" data-i18n="removeValue"><%= it.t('removeValue') %></button>
-                </div>
-              </template>
-              <button type="button" class="add-value-btn" data-pid="<%= qGroupId %>" data-i18n="addAnotherValue"><%= it.t('addAnotherValue') %></button>
-            <% } %>
-          </fieldset>
-          <% }); %>
-        </fieldset>
-      <% } else if (!field.repeatable) { %>
-        <div class="value-row">
-          <input
-            type="<%= field.formInputType === 'number' ? 'number' : (field.formInputType === 'date' ? 'date' : 'text') %>"
-            name="properties[<%= field.pid %>][]"
-            <% if (field.cardinality.min > 0) { %>required<% } %>
-          />
-        </div>
-      <% } else { %>
-        <div class="repeat-group" data-pid="<%= field.pid %>">
-          <% for (let i = 0; i < field.initialSlots; i++) { %>
-          <div class="value-row">
-            <input type="text" name="properties[<%= field.pid %>][]" <% if (i === 0 && field.cardinality.min > 0) { %>required<% } %> />
-          </div>
-          <% } %>
-        </div>
-        <template data-pid="<%= field.pid %>">
-          <div class="value-row">
-            <input type="text" name="properties[<%= field.pid %>][]" />
-            <button type="button" class="remove-value-btn" data-i18n="removeValue"><%= it.t('removeValue') %></button>
-          </div>
-        </template>
-        <button type="button" class="add-value-btn" data-pid="<%= field.pid %>" data-i18n="addAnotherValue"><%= it.t('addAnotherValue') %></button>
-      <% } %>
-
-      <div class="hint">
-        <span data-i18n="datatypeLabel"><%= it.t('datatypeLabel') %></span> <%= field.datatype %>
-        <% if (!field.hasParser) { %>
-          <span data-i18n="noParserHint"><%= it.t('noParserHint') %></span>
-        <% } %>
-      </div>
-    </fieldset>
-    <% }); %>
+    <%~ it.fieldsHtml %>
 
     <button type="submit" data-i18n="createItemButton"><%= it.t('createItemButton') %></button>
   </form>
 
   <script>window.__I18N__ = <%~ it.i18nJson %>;</script>
   <script src="/js/repeatable-field.js" defer></script>
+  <script src="/js/inline-create-toggle.js" defer></script>
   <script src="/js/form-submit.js" defer></script>
   <script src="/js/lang-switch.js" defer></script>
 </body>

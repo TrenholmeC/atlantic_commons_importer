@@ -152,4 +152,85 @@ describe('buildItemPayload', () => {
       expect(payload.properties.P33).toEqual([{ id: 'Q1' }]);
     });
   });
+
+  describe('inline item creation ({ value, create })', () => {
+    it('builds a { create: {...} } value when the sub-form has a label, taking priority over a blank existing-item value', () => {
+      const payload = buildItemPayload(songSchema, {
+        labels: { en: 'X' },
+        properties: {
+          P33: [{ value: '', create: { labels: { en: 'New Album' }, properties: { P26: ['Q1'] } } }],
+          P26: 'Q2',
+        },
+      });
+      expect(payload.properties.P33).toEqual([{ create: { labels: { en: 'New Album' }, properties: { P26: ['Q1'] } } }]);
+    });
+
+    it('takes priority over a non-blank existing-item value too', () => {
+      const payload = buildItemPayload(songSchema, {
+        labels: { en: 'X' },
+        properties: {
+          P33: [{ value: 'Q999', create: { labels: { en: 'New Album' } } }],
+          P26: 'Q2',
+        },
+      });
+      expect(payload.properties.P33).toEqual([{ create: { labels: { en: 'New Album' } } }]);
+    });
+
+    it('falls back to the plain existing-item value when the sub-form has no label', () => {
+      const payload = buildItemPayload(songSchema, {
+        labels: { en: 'X' },
+        properties: {
+          P33: [{ value: 'Q999', create: { labels: { en: '  ' }, properties: { P26: ['Q1'] } } }],
+          P26: 'Q2',
+        },
+      });
+      expect(payload.properties.P33).toEqual(['Q999']);
+    });
+
+    it('drops descriptions/properties left entirely blank, but keeps them alongside a real label', () => {
+      const payload = buildItemPayload(songSchema, {
+        labels: { en: 'X' },
+        properties: {
+          P33: [{ value: '', create: { labels: { en: 'New Album' }, descriptions: { en: '' }, properties: { P26: [''] } } }],
+          P26: 'Q2',
+        },
+      });
+      expect(payload.properties.P33).toEqual([{ create: { labels: { en: 'New Album' } } }]);
+    });
+
+    it('carries a qualifier on the outer wrapper alongside an inline-created value', () => {
+      const payload = buildItemPayload(songSchema, {
+        labels: { en: 'X' },
+        properties: {
+          P33: [{ value: '', create: { labels: { en: 'New Album' } }, qualifiers: { P45: ['Q1'] } }],
+          P26: 'Q2',
+        },
+      });
+      expect(payload.properties.P33).toEqual([{ value: { create: { labels: { en: 'New Album' } } }, qualifiers: { P45: ['Q1'] } }]);
+    });
+
+    it('recursively unwraps a qualified nested property inside the sub-form (e.g. a self-referential schema)', () => {
+      const payload = buildItemPayload(songSchema, {
+        labels: { en: 'X' },
+        properties: {
+          // P33 here plays the role of a nested, itself-qualified property
+          // (as it is in the real song schema) submitted from inside
+          // another field's inline-create sub-form.
+          P33: [
+            {
+              value: '',
+              create: {
+                labels: { en: 'New Song' },
+                properties: { P33: [{ value: 'Q5', qualifiers: { P45: [''] } }] },
+              },
+            },
+          ],
+          P26: 'Q2',
+        },
+      });
+      expect(payload.properties.P33).toEqual([
+        { create: { labels: { en: 'New Song' }, properties: { P33: ['Q5'] } } },
+      ]);
+    });
+  });
 });

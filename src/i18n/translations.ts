@@ -57,6 +57,9 @@ const strings = {
   submissionFailed: { en: 'Submission failed', 'fr-ca': 'Échec de la soumission' },
   payloadHeading: { en: 'Payload sent to /api/items', 'fr-ca': 'Charge utile envoyée à /api/items' },
   responseHeading: { en: 'Response from /api/items', 'fr-ca': 'Réponse de /api/items' },
+  existingItemOption: { en: 'Existing item', 'fr-ca': 'Élément existant' },
+  createNewOption: { en: 'Create new', 'fr-ca': 'Créer un nouveau' },
+  newItemLegend: { en: 'New {schema}', 'fr-ca': 'Nouveau {schema}' },
 } as const satisfies Record<string, Record<UiLang, string>>;
 
 export type StringKey = keyof typeof strings;

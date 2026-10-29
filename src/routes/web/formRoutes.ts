@@ -4,10 +4,8 @@ import { Router } from 'express';
 import 'express-session';
 import { Eta } from 'eta';
 import type { SchemaRegistry } from '../../schema/loadSchemas';
-import type { Cardinality, PropertySpec, QualifierSpec } from '../../schema/schemaTypes';
-import { parserRegistry } from '../../datatypes/registry';
-import type { DatatypeParser } from '../../datatypes/types';
 import { buildItemPayload, type FormSubmission } from './formPayload';
+import { renderFieldsHtml, toRenderedField } from './renderFields';
 import { ALL_STRINGS, translator, type UiLang } from '../../i18n/translations';
 
 // Additive module augmentation: the form router stores a CSRF token in the
@@ -52,62 +50,6 @@ const eta = new Eta({
   views: path.join(__dirname, '../../views'),
   cache: process.env.NODE_ENV === 'production',
 });
-
-interface RenderedValueMeta {
-  formInputType: DatatypeParser['formInputType'];
-  /** Whether a real parser is registered for this field's datatype — distinct
-   *  from formInputType, since a registered parser can itself declare 'text'
-   *  (e.g. external-id). Drives the "no dedicated parser yet" hint below. */
-  hasParser: boolean;
-  repeatable: boolean;
-  /** Number of empty slots to render for the no-JS fallback. */
-  initialSlots: number;
-}
-
-export interface RenderedQualifierField extends QualifierSpec, RenderedValueMeta {}
-
-export interface RenderedField extends PropertySpec, RenderedValueMeta {
-  /**
-   * Rendered qualifier sub-fields for this property (empty if it declares
-   * none). Only rendered with their own `{ value, qualifiers }` wrapper
-   * markup when the property itself is non-repeatable — see
-   * docs/web-form.md for why a repeatable *and* qualified property isn't
-   * supported by the form yet.
-   */
-  qualifierFields: RenderedQualifierField[];
-}
-
-function computeValueMeta(datatype: string, cardinality: Cardinality): RenderedValueMeta {
-  const repeatable = cardinality.max === null || cardinality.max > 1;
-  // Exactly enough slots to satisfy cardinality.min, with a floor of 1 so
-  // there's always a box to type into — not padded up to 2 "in case you
-  // want more", which just left optional, normally-single-valued fields
-  // (e.g. a YouTube video id) looking like they needed two values.
-  const cap = cardinality.max === null ? Infinity : cardinality.max;
-  const initialSlots = repeatable ? Math.min(Math.max(1, cardinality.min), cap) : 1;
-  const parser = parserRegistry[datatype];
-  return {
-    // Fall back to a plain text input for any datatype that doesn't have a
-    // registered parser yet — those parsers are separate, independently-
-    // landing modules (see DESIGN.md §9).
-    formInputType: parser?.formInputType ?? 'text',
-    hasParser: parser !== undefined,
-    repeatable,
-    initialSlots,
-  };
-}
-
-function toRenderedField(prop: PropertySpec): RenderedField {
-  const meta = computeValueMeta(prop.datatype, prop.cardinality);
-  // Qualifier UI is only offered when the property itself is non-repeatable
-  // (see RenderedField.qualifierFields doc comment); a repeatable qualified
-  // property still renders, just without qualifier inputs, same as before.
-  const qualifierFields: RenderedQualifierField[] =
-    meta.repeatable || !prop.qualifiers
-      ? []
-      : prop.qualifiers.map((q) => ({ ...q, ...computeValueMeta(q.datatype, q.cardinality) }));
-  return { ...prop, ...meta, qualifierFields };
-}
 
 function ensureCsrfToken(session: Express.Request['session']): string {
   if (!session.csrfToken) {
@@ -156,9 +98,10 @@ export function createFormRouter(registry: SchemaRegistry): Router {
     }
 
     const csrfToken = ensureCsrfToken(req.session);
-    const fields = schema.properties.map(toRenderedField);
+    const fields = schema.properties.map((prop) => toRenderedField(prop, registry, true));
+    const fieldsHtml = renderFieldsHtml(fields, lang, t);
 
-    res.type('html').send(eta.render('form', { schema, fields, csrfToken, lang, t, i18nJson: I18N_JSON }));
+    res.type('html').send(eta.render('form', { schema, fieldsHtml, csrfToken, lang, t, i18nJson: I18N_JSON }));
   });
 
   router.post('/items/new/:schemaId', async (req, res) => {
