@@ -48,6 +48,29 @@ value is parsed, its eventual QID may not exist yet (inline creation) or
 may be shared with another claim elsewhere in the tree (`$ref`) — a plain
 `ParsedValue` has nowhere to carry "resolve this later, and here's how."
 
+## Qualifiers attach to a `ClaimEntry`, not a separate structure
+
+A property's declared qualifiers (DESIGN.md §4/§6) modify one specific
+*value* of that property, so `qualifiers?: ClaimQualifier[]` is a field on
+`ClaimEntry` itself (every variant of the union carries it), not a
+parallel map keyed some other way. `ClaimQualifier` is `{ pid, entries:
+QualifierClaimEntry[] }`, where `QualifierClaimEntry` is deliberately a
+*smaller* union than `ClaimEntry` — only `'resolved' | 'label'`, no
+`'childRef' | 'ref'` — because qualifier values can never be inline-created
+or `$ref`'d (§4/§6 are explicit about this; `parseQualifiers()` rejects
+both as field errors). That asymmetry means the type system itself
+guarantees a qualifier can never end up with an unresolved dependency
+that `buildWbEditEntityClaims()` would need a `qidByNode`/`refIndex` to
+resolve — only `resolveLabelClaims()`'s plain `wbsearchentities` lookup
+ever mutates a qualifier entry in place, exactly like it does for a
+top-level `'label'` entry (see `resolveLabelToSnak()`, shared by both).
+
+One consequence: qualifier entries are invisible to `dependsOn` and to
+`topologicalOrder()` entirely — a qualifier `{ create }` would have had to
+register a dependency edge the same way a top-level one does, but since
+that shape is rejected before a `ClaimEntry` is ever produced for it,
+there's nothing for the dependency graph to see.
+
 ## Why cycle detection runs on resolved deps, not the raw payload
 
 A literal infinite payload is impossible (JSON is finite), so a

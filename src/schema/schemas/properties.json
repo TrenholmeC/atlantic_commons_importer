@@ -10,5 +10,9 @@
   "P35": {
     "datatype": "external-id",
     "labels": { "en": "YouTube video ID", "fr-ca": "ID de vidéo YouTube" }
+  },
+  "P45": {
+    "datatype": "wikibase-item",
+    "labels": { "en": "instrument", "fr-ca": "instrument" }
   }
 }

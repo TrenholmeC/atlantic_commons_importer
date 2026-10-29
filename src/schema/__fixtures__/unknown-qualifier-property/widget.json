@@ -1,0 +1,18 @@
+{
+  "id": "widget",
+  "label": "Widget",
+  "description": "A property whose qualifier references a pid missing from properties.json.",
+  "labelLanguages": ["en"],
+  "properties": [
+    {
+      "pid": "P33",
+      "cardinality": { "min": 0, "max": 1 },
+      "qualifiers": [
+        {
+          "pid": "P98",
+          "cardinality": { "min": 0, "max": 1 }
+        }
+      ]
+    }
+  ]
+}

@@ -2,6 +2,7 @@ import { config } from '../config';
 import { getParser } from '../datatypes/registry';
 import type { ParsedValue, SnakType } from '../datatypes/types';
 import type { SchemaRegistry } from '../schema/loadSchemas';
+import type { PropertySpec } from '../schema/schemaTypes';
 import type { WikibaseApiClient } from '../wikibase/apiClient';
 import type { WikibaseAuthenticator } from '../wikibase/authenticator';
 import { CycleError, topologicalOrder } from './dependencyGraph';
@@ -74,11 +75,23 @@ export interface ResolveResult {
   error?: { nodeId: string; message: string };
 }
 
+/**
+ * A qualifier value is resolved value-only — never inline-created, never
+ * `$ref` — so it's a strictly smaller union than ClaimEntry (DESIGN.md §6):
+ * no `childRef`/`ref` variant exists to (mis)handle downstream.
+ */
+type QualifierClaimEntry = { kind: 'resolved'; parsed: ParsedValue } | { kind: 'label'; searchLabel: string; path: string };
+
+interface ClaimQualifier {
+  pid: string;
+  entries: QualifierClaimEntry[];
+}
+
 type ClaimEntry =
-  | { kind: 'resolved'; parsed: ParsedValue }
-  | { kind: 'childRef'; nodeId: string }
-  | { kind: 'ref'; refId: string; path: string }
-  | { kind: 'label'; searchLabel: string; path: string };
+  | { kind: 'resolved'; parsed: ParsedValue; qualifiers?: ClaimQualifier[] }
+  | { kind: 'childRef'; nodeId: string; qualifiers?: ClaimQualifier[] }
+  | { kind: 'ref'; refId: string; path: string; qualifiers?: ClaimQualifier[] }
+  | { kind: 'label'; searchLabel: string; path: string; qualifiers?: ClaimQualifier[] };
 
 interface PendingNode {
   nodeId: string;
@@ -108,6 +121,89 @@ function makeAutoIdFactory(): () => string {
     counter += 1;
     return `__auto_${counter}`;
   };
+}
+
+/**
+ * Validates and parses the `qualifiers` object of a `{ value, qualifiers }`
+ * wrapper against `propSpec.qualifiers` (DESIGN.md §6): unknown qualifier
+ * PIDs and cardinality violations become field errors; each declared
+ * qualifier's values are parsed with the same datatype-parser registry a
+ * top-level value of that datatype would use. Inline creation and `$ref`
+ * are rejected for qualifier values — they never gain a dependsOn edge or
+ * participate in the dependency graph.
+ */
+async function parseQualifiers(
+  rawQualifiers: unknown,
+  propSpec: PropertySpec,
+  ctx: BuildContext,
+  basePath: string,
+): Promise<ClaimQualifier[]> {
+  if (!isPlainObject(rawQualifiers)) {
+    ctx.fieldErrors.push({ path: `${basePath}.qualifiers`, message: 'Expected an object of qualifier PID -> array of values.' });
+    return [];
+  }
+
+  const declaredPids = new Set((propSpec.qualifiers ?? []).map((q) => q.pid));
+  for (const pid of Object.keys(rawQualifiers)) {
+    if (!declaredPids.has(pid)) {
+      ctx.fieldErrors.push({
+        path: `${basePath}.qualifiers.${pid}`,
+        message: `"${pid}" is not a declared qualifier for "${propSpec.pid}".`,
+      });
+    }
+  }
+
+  const result: ClaimQualifier[] = [];
+  for (const qualifierSpec of propSpec.qualifiers ?? []) {
+    const qPath = `${basePath}.qualifiers.${qualifierSpec.pid}`;
+    const rawList = rawQualifiers[qualifierSpec.pid];
+    const list = rawList === undefined ? [] : rawList;
+
+    if (!Array.isArray(list)) {
+      ctx.fieldErrors.push({ path: qPath, message: 'Expected an array of values.' });
+      continue;
+    }
+    if (list.length < qualifierSpec.cardinality.min) {
+      ctx.fieldErrors.push({
+        path: qPath,
+        message: `Expected at least ${qualifierSpec.cardinality.min} qualifier value(s) for "${qualifierSpec.labels.en}".`,
+      });
+    }
+    if (qualifierSpec.cardinality.max !== null && list.length > qualifierSpec.cardinality.max) {
+      ctx.fieldErrors.push({
+        path: qPath,
+        message: `Expected at most ${qualifierSpec.cardinality.max} qualifier value(s) for "${qualifierSpec.labels.en}".`,
+      });
+    }
+    if (list.length === 0) continue;
+
+    const qParser = getParser(qualifierSpec.datatype);
+    const qEntries: QualifierClaimEntry[] = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const entryPath = `${qPath}[${i}]`;
+      let qParsed: ParsedValue;
+      try {
+        qParsed = await qParser.parse(list[i], { pid: qualifierSpec.pid, property: qualifierSpec, schemas: ctx.schemas });
+      } catch (err) {
+        ctx.fieldErrors.push({ path: entryPath, message: err instanceof Error ? err.message : String(err) });
+        continue;
+      }
+      if (qParsed.snakType === 'pending-create' || qParsed.snakType === 'pending-ref') {
+        ctx.fieldErrors.push({ path: entryPath, message: 'Inline item creation and "$ref" are not supported for qualifier values.' });
+        continue;
+      }
+      qEntries.push(
+        qParsed.snakType === 'pending-label'
+          ? { kind: 'label', searchLabel: qParsed.searchLabel ?? '', path: entryPath }
+          : { kind: 'resolved', parsed: qParsed },
+      );
+    }
+    if (qEntries.length > 0) {
+      result.push({ pid: qualifierSpec.pid, entries: qEntries });
+    }
+  }
+
+  return result;
 }
 
 async function buildTree(
@@ -176,16 +272,36 @@ async function buildTree(
 
     for (let index = 0; index < values.length; index += 1) {
       const valuePath = `${basePath}[${index}]`;
+      const raw = values[index];
+
+      // A value with qualifiers is wrapped as { value, qualifiers }, detected
+      // by the presence of a "qualifiers" key — none of wikibase-item's bare
+      // shapes (QID string, { id }, { label }, { $ref }, { create }) ever use
+      // that key, so a bare value is never mistaken for the wrapper.
+      let rawValue: unknown = raw;
+      let rawQualifiers: unknown;
+      if (isPlainObject(raw) && 'qualifiers' in raw) {
+        if (!('value' in raw)) {
+          ctx.fieldErrors.push({ path: valuePath, message: 'A value with "qualifiers" must also include "value".' });
+          continue;
+        }
+        rawValue = raw.value;
+        rawQualifiers = raw.qualifiers;
+      }
+
       let parsed: ParsedValue;
       try {
-        parsed = await parser.parse(values[index], { pid: propSpec.pid, property: propSpec, schemas: ctx.schemas });
+        parsed = await parser.parse(rawValue, { pid: propSpec.pid, property: propSpec, schemas: ctx.schemas });
       } catch (err) {
         ctx.fieldErrors.push({ path: valuePath, message: err instanceof Error ? err.message : String(err) });
         continue;
       }
 
+      const qualifiers =
+        rawQualifiers === undefined ? undefined : await parseQualifiers(rawQualifiers, propSpec, ctx, valuePath);
+
       if (parsed.snakType === 'value' || parsed.snakType === 'somevalue' || parsed.snakType === 'novalue') {
-        entries.push({ kind: 'resolved', parsed });
+        entries.push({ kind: 'resolved', parsed, qualifiers });
       } else if (parsed.snakType === 'pending-create') {
         const createSpec = parsed.createSpec;
         if (!createSpec) {
@@ -200,7 +316,7 @@ async function buildTree(
           ctx.refIndex.set(createSpec.localId, childNodeId);
         }
         dependsOn.add(childNodeId);
-        entries.push({ kind: 'childRef', nodeId: childNodeId });
+        entries.push({ kind: 'childRef', nodeId: childNodeId, qualifiers });
         await buildTree(
           createSpec.schemaId,
           { labels: createSpec.labels, descriptions: createSpec.descriptions, properties: createSpec.properties },
@@ -210,9 +326,9 @@ async function buildTree(
           depth + 1,
         );
       } else if (parsed.snakType === 'pending-ref') {
-        entries.push({ kind: 'ref', refId: parsed.refId ?? '', path: valuePath });
+        entries.push({ kind: 'ref', refId: parsed.refId ?? '', path: valuePath, qualifiers });
       } else if (parsed.snakType === 'pending-label') {
-        entries.push({ kind: 'label', searchLabel: parsed.searchLabel ?? '', path: valuePath });
+        entries.push({ kind: 'label', searchLabel: parsed.searchLabel ?? '', path: valuePath, qualifiers });
       }
     }
 
@@ -273,6 +389,11 @@ function toPreviewNodes(ctx: BuildContext, order: string[]): PreviewNode[] {
     for (const entries of Object.values(node.claims)) {
       for (const entry of entries) {
         if (entry.kind === 'label') pendingLabelSearches.push(entry.searchLabel);
+        for (const qualifier of entry.qualifiers ?? []) {
+          for (const qEntry of qualifier.entries) {
+            if (qEntry.kind === 'label') pendingLabelSearches.push(qEntry.searchLabel);
+          }
+        }
       }
     }
     return {
@@ -300,26 +421,49 @@ async function verifyLivePropertyDatatypes(wikibase: WikibaseApiClient, schemas:
   }
 }
 
-/** Resolves pending {label} claims via wbsearchentities, requiring exactly one match. Only run outside dry-run. */
+/** Shared by resolveLabelClaims for both a top-level value and a qualifier value. */
+async function resolveLabelToSnak(wikibase: WikibaseApiClient, pid: string, searchLabel: string): Promise<ParsedValue> {
+  const hits = await wikibase.searchEntities(searchLabel);
+  const exact = hits.filter((hit) => hit.label.toLowerCase() === searchLabel.toLowerCase());
+  const candidates = exact.length > 0 ? exact : hits;
+  if (candidates.length !== 1) {
+    throw new Error(`Could not uniquely resolve "${searchLabel}" to a single item for ${pid} (found ${candidates.length} candidate(s)).`);
+  }
+  return { snakType: 'value', dataValue: { type: 'wikibase-entityid', value: { id: candidates[0].id } } };
+}
+
+/** Resolves pending {label} claims (top-level and qualifier) via wbsearchentities. Only run outside dry-run. */
 async function resolveLabelClaims(wikibase: WikibaseApiClient, node: PendingNode): Promise<void> {
   for (const [pid, entries] of Object.entries(node.claims)) {
     for (let i = 0; i < entries.length; i += 1) {
       const entry = entries[i];
-      if (entry.kind !== 'label') continue;
-      const hits = await wikibase.searchEntities(entry.searchLabel);
-      const exact = hits.filter((hit) => hit.label.toLowerCase() === entry.searchLabel.toLowerCase());
-      const candidates = exact.length > 0 ? exact : hits;
-      if (candidates.length !== 1) {
-        throw new Error(
-          `Could not uniquely resolve "${entry.searchLabel}" to a single item for ${pid} (found ${candidates.length} candidate(s)).`,
-        );
+      if (entry.kind === 'label') {
+        entries[i] = { kind: 'resolved', parsed: await resolveLabelToSnak(wikibase, pid, entry.searchLabel), qualifiers: entry.qualifiers };
       }
-      entries[i] = {
-        kind: 'resolved',
-        parsed: { snakType: 'value', dataValue: { type: 'wikibase-entityid', value: { id: candidates[0].id } } },
-      };
+      for (const qualifier of entries[i].qualifiers ?? []) {
+        for (let j = 0; j < qualifier.entries.length; j += 1) {
+          const qEntry = qualifier.entries[j];
+          if (qEntry.kind === 'label') {
+            qualifier.entries[j] = { kind: 'resolved', parsed: await resolveLabelToSnak(wikibase, qualifier.pid, qEntry.searchLabel) };
+          }
+        }
+      }
     }
   }
+}
+
+/** Builds one qualifier's array of snaks for a claim, per Wikibase's `qualifiers`/`qualifiers-order` shape. */
+function buildQualifierSnaks(qualifier: ClaimQualifier): unknown[] {
+  return qualifier.entries.map((qEntry) => {
+    if (qEntry.kind !== 'resolved') {
+      throw new Error(`Internal error: unresolved qualifier claim on ${qualifier.pid}.`);
+    }
+    return {
+      snaktype: qEntry.parsed.snakType,
+      property: qualifier.pid,
+      ...(qEntry.parsed.dataValue ? { datavalue: qEntry.parsed.dataValue } : {}),
+    };
+  });
 }
 
 function buildWbEditEntityClaims(node: PendingNode, qidByNode: Map<string, string>, refIndex: Map<string, string>): Record<string, unknown[]> {
@@ -345,11 +489,19 @@ function buildWbEditEntityClaims(node: PendingNode, qidByNode: Map<string, strin
         throw new Error(`Internal error: unresolved label claim on ${pid}.`);
       }
 
-      return {
+      const claim: Record<string, unknown> = {
         mainsnak: { snaktype: snakType, property: pid, ...(dataValue ? { datavalue: dataValue } : {}) },
         type: 'statement',
         rank: 'normal',
       };
+
+      const qualifiers = (entry.qualifiers ?? []).filter((q) => q.entries.length > 0);
+      if (qualifiers.length > 0) {
+        claim.qualifiers = Object.fromEntries(qualifiers.map((q) => [q.pid, buildQualifierSnaks(q)]));
+        claim['qualifiers-order'] = qualifiers.map((q) => q.pid);
+      }
+
+      return claim;
     });
   }
   return claims;

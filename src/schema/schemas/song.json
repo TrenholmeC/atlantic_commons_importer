@@ -11,7 +11,13 @@
     },
     {
       "pid": "P26",
-      "cardinality": { "min": 1, "max": 1 }
+      "cardinality": { "min": 1, "max": 1 },
+      "qualifiers": [
+        {
+          "pid": "P45",
+          "cardinality": { "min": 0, "max": null }
+        }
+      ]
     },
     {
       "pid": "P35",

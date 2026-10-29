@@ -34,11 +34,17 @@ pipeline — the form is a UI over the API, not a separate code path.
   statements are inherently repeatable.
 - Authentication is via MediaWiki OAuth, so **any account on the target
   wiki** can use the service — there is no separate user database.
+- A schema property can declare **qualifiers** other properties may attach
+  to each of its values (e.g. "instrument" qualifying one "performer"
+  value), resolved with the same datatype parsers as top-level values; see
+  §4/§6.
 
 ### Non-goals (v1)
 
 - Editing or deleting existing items (create-only).
-- Qualifiers and references on statements (see §13, Future Extensions).
+- References on statements, and statement ranks other than `normal`
+  (qualifiers *are* supported — see Goals above — just not these two
+  siblings yet; see §13, Future Extensions).
 - Lexeme/Sense/Form entities (items only).
 - A SPA/client framework — the form is server-rendered with progressive
   enhancement; see §10.
@@ -215,6 +221,49 @@ Key fields per property entry:
 | `allowInlineCreation` + `inlineSchema` | Only meaningful for `wikibase-item` properties. Permits the value to be an inline object instead of a QID reference, validated against the named schema. |
 | `allowedValues` | Optional soft constraint used for autocomplete suggestions (e.g. restrict `wbsearchentities` results to instances of a class); not strictly enforced unless `strict: true` is set. |
 | `default` / `hidden` | Pre-filled values not exposed as form inputs, for cases other than "instance of" (which is handled by the top-level `instanceOf` field instead, see above). |
+| `qualifiers` | Qualifiers a submitted value of this property may carry — see below. |
+
+### Qualifiers
+
+A property entry may declare `qualifiers`: other properties that can be
+attached to *individual values* of this statement (not to the item as a
+whole), the way Wikidata attaches e.g. "instrument" to one "performer"
+value on a song. Each qualifier entry has the same shape as a trimmed-down
+property entry — `pid` + `cardinality` (+ the same optional
+`precisionHint`/`allowedValues`/`urlPatterns`) — and its `datatype`/
+`labels` are enriched from the same directory `properties.json` as every
+other property, by PID:
+
+```jsonc
+// schemas/song.json — excerpt
+{
+  "pid": "P26",                 // performer
+  "cardinality": { "min": 1, "max": 1 },
+  "qualifiers": [
+    { "pid": "P45", "cardinality": { "min": 0, "max": null } }  // instrument
+  ]
+}
+```
+
+To attach qualifier values to one submitted value of `P26`, wrap it as
+`{ value, qualifiers }` instead of a bare value — detected by the
+presence of a `qualifiers` key (none of `wikibase-item`'s bare shapes use
+that key, so a bare value is never mistaken for the wrapper):
+
+```jsonc
+"P26": [
+  { "value": "Q100", "qualifiers": { "P45": ["Q200", "Q201"] } }
+]
+```
+
+A value with no qualifiers can stay a bare value, exactly as before —
+the wrapper is only needed where qualifiers are actually present. Each
+declared qualifier's values are parsed with the same datatype-parser
+registry a top-level value of that datatype would use (so a
+`wikibase-item` qualifier also accepts `{ label: "..." }` search), with
+cardinality enforced the same way. **Qualifier values cannot be inline-
+created or `$ref`'d** (§6) — this is deliberate, to keep qualifier values
+out of the resolver's dependency graph entirely; see §13.
 
 A top-level `GET /api/schemas` lists available schemas; `GET
 /api/schemas/:id` returns one, for clients that want to build their own UI
@@ -463,6 +512,51 @@ objects may carry a local `$id`:
 The resolver creates `org1` once and substitutes its QID at every `$ref`
 site.
 
+### Qualifiers
+
+A property's declared `qualifiers` (§4) attach to one specific *value* of
+that property, not the item as a whole — so they're parsed alongside that
+value, as part of step 1 above, not as a separate pass:
+
+1. If a submitted value is the `{ value, qualifiers }` wrapper shape
+   (rather than a bare value), the resolver parses `value` exactly as it
+   would a bare value of that property, then separately validates
+   `qualifiers`: every key must be a PID declared in that property's
+   `qualifiers` list (unknown PIDs are a field error), and each
+   qualifier's array of values is cardinality-checked and parsed with
+   `getParser(qualifierDatatype)` — the *same* registry a top-level value
+   would use.
+2. **Qualifier values are resolved value-only.** A `{ create: {...} }` or
+   `{ $ref: "..." }` qualifier value is rejected as a field error rather
+   than accepted — qualifiers never gain a `dependsOn` edge or
+   participate in the dependency graph at all (step 2 above is
+   unaffected by anything under `qualifiers`). A `{ label: "..." }`
+   qualifier value *is* accepted, resolved via the same deferred
+   `wbsearchentities` lookup a top-level `{label}` value gets (see
+   dry-run mode, below).
+3. At claim-build time, a value's qualifiers become that claim's
+   `qualifiers` map and `qualifiers-order` array, in the Wikibase
+   `wbeditentity` claim shape — e.g. the wrapper example in §4 becomes:
+
+   ```jsonc
+   {
+     "mainsnak": { "snaktype": "value", "property": "P26", "datavalue": { "type": "wikibase-entityid", "value": { "id": "Q100" } } },
+     "type": "statement",
+     "rank": "normal",
+     "qualifiers": {
+       "P45": [
+         { "snaktype": "value", "property": "P45", "datavalue": { "type": "wikibase-entityid", "value": { "id": "Q200" } } },
+         { "snaktype": "value", "property": "P45", "datavalue": { "type": "wikibase-entityid", "value": { "id": "Q201" } } }
+       ]
+     },
+     "qualifiers-order": ["P45"]
+   }
+   ```
+
+   A value with an empty (or omitted) qualifiers object produces a claim
+   with no `qualifiers`/`qualifiers-order` keys at all — identical to a
+   bare value, per §4.
+
 ### Dry-run / preview mode
 
 `POST /api/items/preview` runs steps 1–3 only (full validation, no API
@@ -614,7 +708,9 @@ schema listing, which is read-only metadata.
 Every property value is always an **array**, even for single-valued
 properties — this keeps the payload shape uniform between the form (which
 always supports "add another value") and the API, and matches
-Wikibase's own statement-group model.
+Wikibase's own statement-group model. Any individual value can instead be
+a `{ value, qualifiers }` wrapper if that property declares qualifiers
+(§4/§6) — e.g. `"P26": [{ "value": "Q100", "qualifiers": { "P45": ["Q200"] } }]`.
 
 ### Validation error response shape
 
@@ -879,8 +975,15 @@ atlantic_commons_imports/
 
 ## 13. Future extensions
 
-- Qualifiers and references on statements.
-- Statement ranks (preferred/normal/deprecated).
+- References on statements (qualifiers are supported — §4/§6 — references
+  are not yet).
+- Statement ranks other than `normal` (preferred/deprecated).
+- Qualifier support in the web form — today qualifiers are API/schema-only
+  (§4/§6); the form has no UI yet for attaching a qualifier to a value.
+- Inline item creation (`{ create: {...} }`) and `$ref` for *qualifier*
+  values — deliberately out of scope for qualifiers in v1 to avoid
+  pulling qualifier values into the dependency graph (§6); only plain
+  values and `{ label }` search are supported there today.
 - Generating item schemas automatically from on-wiki EntitySchema (ShEx)
   pages, so schema authors don't maintain two definitions.
 - Lexeme/Sense/Form support.

@@ -43,6 +43,25 @@ describe('loadSchemas', () => {
       /Unknown property "P99".*properties\.json/,
     );
   });
+
+  it('enriches a property\'s qualifiers with datatype and labels too', () => {
+    const schemas = loadSchemas(path.join(__dirname, 'schemas'));
+    const performer = schemas.get('song')?.properties.find((prop) => prop.pid === 'P26');
+    expect(performer?.qualifiers).toEqual([
+      {
+        pid: 'P45',
+        datatype: 'wikibase-item',
+        labels: { en: 'instrument', 'fr-ca': 'instrument' },
+        cardinality: { min: 0, max: null },
+      },
+    ]);
+  });
+
+  it('throws a clear error when a qualifier references a property missing from properties.json', () => {
+    expect(() => loadSchemas(path.join(__dirname, '__fixtures__', 'unknown-qualifier-property'))).toThrow(
+      /Unknown qualifier property "P98" \(on property "P33"\).*properties\.json/,
+    );
+  });
 });
 
 describe('SchemaRegistry', () => {

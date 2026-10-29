@@ -1,9 +1,20 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { itemSchemaSchema, rawItemSchemaSchema, type ItemSchema } from './schemaTypes';
-import { loadPropertyRegistry } from './propertyRegistry';
+import { itemSchemaSchema, rawItemSchemaSchema, type ItemSchema, type RawQualifierSpec } from './schemaTypes';
+import { loadPropertyRegistry, type PropertyRegistry } from './propertyRegistry';
 
 const PROPERTIES_FILE = 'properties.json';
+
+function enrichQualifier(qualifier: RawQualifierSpec, registry: PropertyRegistry, schemaId: string, propertyPid: string, file: string, dir: string) {
+  const definition = registry.get(qualifier.pid);
+  if (!definition) {
+    throw new Error(
+      `Unknown qualifier property "${qualifier.pid}" (on property "${propertyPid}") referenced by schema "${schemaId}" in ${file} — ` +
+        `add it to ${PROPERTIES_FILE} in ${dir}.`,
+    );
+  }
+  return { ...qualifier, datatype: definition.datatype, labels: definition.labels };
+}
 
 export function loadSchemas(dir: string = path.join(__dirname, 'schemas')): Map<string, ItemSchema> {
   const propertyRegistry = loadPropertyRegistry(dir);
@@ -21,7 +32,13 @@ export function loadSchemas(dir: string = path.join(__dirname, 'schemas')): Map<
             `add it to ${PROPERTIES_FILE} in ${dir}.`,
         );
       }
-      return { ...prop, datatype: definition.datatype, labels: definition.labels };
+      const qualifiers = prop.qualifiers?.map((q) => enrichQualifier(q, propertyRegistry, rawSchema.id, prop.pid, file, dir));
+      return {
+        ...prop,
+        datatype: definition.datatype,
+        labels: definition.labels,
+        ...(qualifiers ? { qualifiers } : {}),
+      };
     });
 
     const parsed = itemSchemaSchema.parse({ ...rawSchema, properties });

@@ -63,6 +63,10 @@ const personSchema: ItemSchema = {
       cardinality: { min: 0, max: null },
       allowInlineCreation: true,
       inlineSchema: 'organization',
+      qualifiers: [
+        { pid: 'P27', datatype: 'string', labels: { en: 'job title' }, cardinality: { min: 0, max: 1 } },
+        { pid: 'P28', datatype: 'wikibase-item', labels: { en: 'department' }, cardinality: { min: 0, max: null } },
+      ],
     },
     {
       pid: 'P20',
@@ -221,6 +225,155 @@ describe('resolveItem — plain creation', () => {
     expect(payload.claims.P10).toEqual([
       { mainsnak: { snaktype: 'value', property: 'P10', datavalue: { type: 'wikibase-entityid', value: { id: 'Q5' } } }, type: 'statement', rank: 'normal' },
     ]);
+  });
+});
+
+describe('resolveItem — qualifiers', () => {
+  it('attaches qualifiers and qualifiers-order to the claim when a value carries them', async () => {
+    const createItem = vi.fn(async (..._args: unknown[]) => ({ id: 'Q42' }));
+    deps.wikibase = fakeWikibase({ createItem });
+
+    await resolveItem(
+      deps,
+      {
+        schemaId: 'person',
+        payload: {
+          labels: { en: 'Jane Doe' },
+          properties: {
+            P26: ['Q1'],
+            P18: [{ value: 'Q100', qualifiers: { P27: ['Senior Engineer'] } }],
+          },
+        },
+      },
+      { dryRun: false, auth: fakeAuth() },
+    );
+
+    const [payload] = createItem.mock.calls[0] as [{ claims: Record<string, unknown[]> }];
+    expect(payload.claims.P18).toEqual([
+      {
+        mainsnak: { snaktype: 'value', property: 'P18', datavalue: { type: 'wikibase-entityid', value: { id: 'Q100' } } },
+        type: 'statement',
+        rank: 'normal',
+        qualifiers: { P27: [{ snaktype: 'value', property: 'P27', datavalue: { type: 'string', value: 'Senior Engineer' } }] },
+        'qualifiers-order': ['P27'],
+      },
+    ]);
+  });
+
+  it('resolves a qualifier { label } search value just like a top-level value', async () => {
+    const createItem = vi.fn(async (..._args: unknown[]) => ({ id: 'Q42' }));
+    const searchEntities = vi.fn(async (..._args: unknown[]) => [{ id: 'Q-eng', label: 'Engineering' }]);
+    deps.wikibase = fakeWikibase({ createItem, searchEntities });
+
+    await resolveItem(
+      deps,
+      {
+        schemaId: 'person',
+        payload: {
+          labels: { en: 'Jane Doe' },
+          properties: {
+            P26: ['Q1'],
+            P18: [{ value: 'Q100', qualifiers: { P28: [{ label: 'Engineering' }] } }],
+          },
+        },
+      },
+      { dryRun: false, auth: fakeAuth() },
+    );
+
+    const [payload] = createItem.mock.calls[0] as [{ claims: Record<string, unknown[]> }];
+    const claim = payload.claims.P18[0] as { qualifiers: Record<string, Array<{ datavalue: { value: { id: string } } }>> };
+    expect(claim.qualifiers.P28[0].datavalue.value.id).toBe('Q-eng');
+  });
+
+  it('treats a value with an empty qualifiers object like a bare value (no qualifiers key on the claim)', async () => {
+    const createItem = vi.fn(async (..._args: unknown[]) => ({ id: 'Q42' }));
+    deps.wikibase = fakeWikibase({ createItem });
+
+    await resolveItem(
+      deps,
+      {
+        schemaId: 'person',
+        payload: { labels: { en: 'Jane Doe' }, properties: { P26: ['Q1'], P18: [{ value: 'Q100', qualifiers: {} }] } },
+      },
+      { dryRun: false, auth: fakeAuth() },
+    );
+
+    const [payload] = createItem.mock.calls[0] as [{ claims: Record<string, unknown[]> }];
+    expect(payload.claims.P18[0]).not.toHaveProperty('qualifiers');
+    expect(payload.claims.P18[0]).not.toHaveProperty('qualifiers-order');
+  });
+
+  it('rejects a qualifier PID that is not declared for the property', async () => {
+    const err = await expectValidationError(deps, {
+      schemaId: 'person',
+      payload: { labels: { en: 'Jane Doe' }, properties: { P26: ['Q1'], P18: [{ value: 'Q100', qualifiers: { P999: ['x'] } }] } },
+    });
+    expect(err.fields.some((f) => f.path.includes('qualifiers.P999') && f.message.includes('not a declared qualifier'))).toBe(true);
+  });
+
+  it('enforces qualifier cardinality.max', async () => {
+    const err = await expectValidationError(deps, {
+      schemaId: 'person',
+      // P27 (job title) has cardinality { min: 0, max: 1 }.
+      payload: {
+        labels: { en: 'Jane Doe' },
+        properties: { P26: ['Q1'], P18: [{ value: 'Q100', qualifiers: { P27: ['Engineer', 'Manager'] } }] },
+      },
+    });
+    expect(err.fields.some((f) => f.message.includes('Expected at most 1 qualifier value'))).toBe(true);
+  });
+
+  it('rejects inline item creation for a qualifier value (blocked at the parser: QualifierSpec has no allowInlineCreation)', async () => {
+    const err = await expectValidationError(deps, {
+      schemaId: 'person',
+      payload: {
+        labels: { en: 'Jane Doe' },
+        properties: {
+          P26: ['Q1'],
+          P18: [{ value: 'Q100', qualifiers: { P28: [{ create: { schema: 'organization', labels: { en: 'New Dept' } } }] } }],
+        },
+      },
+    });
+    expect(err.fields.some((f) => f.message.includes('Inline item creation is not permitted'))).toBe(true);
+  });
+
+  it('rejects a "$ref" for a qualifier value', async () => {
+    const err = await expectValidationError(deps, {
+      schemaId: 'person',
+      payload: {
+        labels: { en: 'Jane Doe' },
+        properties: { P26: ['Q1'], P18: [{ value: 'Q100', qualifiers: { P28: [{ $ref: 'org1' }] } }] },
+      },
+    });
+    expect(err.fields.some((f) => f.message.includes('not supported for qualifier values'))).toBe(true);
+  });
+
+  it('rejects a qualifiers wrapper missing "value"', async () => {
+    const err = await expectValidationError(deps, {
+      schemaId: 'person',
+      payload: { labels: { en: 'Jane Doe' }, properties: { P26: ['Q1'], P18: [{ qualifiers: { P27: ['Engineer'] } }] } },
+    });
+    expect(err.fields.some((f) => f.message.includes('must also include "value"'))).toBe(true);
+  });
+
+  it('surfaces a pending { label } qualifier search in dry-run preview, without resolving it', async () => {
+    const searchEntities = vi.fn(async (..._args: unknown[]) => [{ id: 'Q-eng', label: 'Engineering' }]);
+    deps.wikibase = fakeWikibase({ searchEntities });
+
+    const result = await resolveItem(
+      deps,
+      {
+        schemaId: 'person',
+        payload: {
+          labels: { en: 'Jane Doe' },
+          properties: { P26: ['Q1'], P18: [{ value: 'Q100', qualifiers: { P28: [{ label: 'Engineering' }] } }] },
+        },
+      },
+      { dryRun: true },
+    );
+
+    expect(result.nodes[0].pendingLabelSearches).toContain('Engineering');
+    expect(searchEntities).not.toHaveBeenCalled();
   });
 });
 
