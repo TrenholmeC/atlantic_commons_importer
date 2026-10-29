@@ -22,11 +22,14 @@ export interface ParseContext {
 
 /**
  * `value`/`somevalue`/`novalue` are the real Wikibase snak types. The
- * `pending-*` variants are internal placeholders produced by the
- * `wikibase-item` parser for shapes the resolver (not the parser) must
- * finish resolving — see DESIGN.md §5.3/§6.
+ * `pending-*` variants are internal placeholders produced by a datatype
+ * parser for shapes the resolver (not the parser) must finish resolving —
+ * see DESIGN.md §5.3/§6. `$ref` (DESIGN.md §6, docs/resolver.md) is handled
+ * entirely by the resolver's generic value-wrapper detection, before any
+ * parser runs, so there is no `pending-ref` snak type here — a parser never
+ * sees (and never needs to produce) one.
  */
-export type SnakType = 'value' | 'somevalue' | 'novalue' | 'pending-create' | 'pending-label' | 'pending-ref';
+export type SnakType = 'value' | 'somevalue' | 'novalue' | 'pending-create' | 'pending-label';
 
 /** Shape validated (but not yet created) inline item, per DESIGN.md §5.3/§6. */
 export interface CreateSpec {
@@ -50,8 +53,6 @@ export interface ParsedValue {
   createSpec?: CreateSpec;
   /** Present when snakType === 'pending-label': a label to disambiguate via search. */
   searchLabel?: string;
-  /** Present when snakType === 'pending-ref': the local `$id` being referenced. */
-  refId?: string;
 }
 
 export interface DatatypeParser {

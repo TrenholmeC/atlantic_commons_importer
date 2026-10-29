@@ -39,11 +39,46 @@ module). DESIGN.md §6 has just a brief pointer here.
    let them fix just the remaining piece (e.g. re-submit referencing the
    already-created organization by QID instead of re-creating it).
 
-## Shared inline references
+## Generic `$id`/`$ref`: any value, any datatype
 
-To let one inline sub-item be referenced from two properties (e.g. "buried
-at" and "founded by" both pointing at the same new org), inline `{create}`
-objects may carry a local `$id`:
+`$id`/`$ref` is not specific to `wikibase-item` or to inline creation — it's
+a generic tagging mechanism recognized by the resolver's value-processing
+loop itself, *before* a value is handed to its datatype parser (so no
+datatype parser needs to know about it; `wikibaseItemParser` in particular
+only ever sees its own bare shapes — QID string, `{ id }`, `{ label }`,
+`{ create }` — never `{ $ref }`, which is intercepted earlier). Two
+generic wrapper shapes are recognized per submitted value, alongside (and
+composable with) the `{ value, qualifiers }` wrapper from
+`docs/schema-format.md`:
+
+```jsonc
+"properties": {
+  // Tags this value with a local id. "value" is whatever that property's
+  // datatype would otherwise accept bare — a plain value, a { label }
+  // search, or an inline { create } object. "qualifiers" is optional and
+  // orthogonal, exactly as in the plain { value, qualifiers } wrapper.
+  "P40": [{ "$id": "orcid1", "value": "0000-0001-2345-6789" }],
+
+  // Substitutes whatever "$id": "orcid1" ends up resolving to, once it's
+  // known — of *any* datatype, not just wikibase-item.
+  "P41": [{ "$ref": "orcid1" }]
+}
+```
+
+`$id` and `value`/`$ref` are the only two keys this detection looks for —
+neither collides with any datatype parser's own bare shapes, so a bare
+value is never mistaken for one of these wrappers. `$ref` stands entirely
+on its own (it cannot be combined with `value` or `$id` on the same entry);
+a `$ref` entry may still carry its own `qualifiers`, independent of
+whatever qualifiers the original `$id`-tagged occurrence had.
+
+Inline item creation keeps working as a special case of this: `{ create:
+{...} }` is just one possible `value`, so `{ "$id": "org1", "value": {
+"create": {...} } }` tags the eventual created item the same way
+`{ "$ref": "org1" }` always has. The older, nested `create.$id` (`{
+"create": { "$id": "org1", ... } }`) is also still supported unchanged —
+both forms register into the same place; if a value somehow carried both,
+the outer `$id` wins.
 
 ```jsonc
 "properties": {
@@ -53,7 +88,33 @@ objects may carry a local `$id`:
 ```
 
 The resolver creates `org1` once and substitutes its QID at every `$ref`
-site.
+site — and the same is true for a plain value, or a `{ label }` search
+result, tagged with `$id` instead.
+
+### The `$id` registry: `idIndex`
+
+Every tagged value registers into one `idIndex: Map<string, IdBinding>`,
+shared across the whole payload tree (replacing what used to be a
+item-creation-only `refIndex: Map<$id, nodeId>`). An `IdBinding` is one of:
+
+- `{ kind: 'node', nodeId }` — the `$id` tags an inline `{ create }` value;
+  a `$ref` to it means "substitute this node's eventual QID," exactly the
+  original item-creation mechanic.
+- `{ kind: 'entry', ownerNodeId, pid, index }` — the `$id` tags any other
+  value (a plain value, or a still-pending `{ label }` search), identified
+  by *where that value's `ClaimEntry` lives* — which node, which property,
+  which index in that property's array — rather than by a copy of the value
+  taken at tag time. This matters because a `{ label }` entry is mutated in
+  place from `'label'` to `'resolved'` later (`resolveLabelClaims`,
+  immediately before its node is created); a `$ref` resolved against a
+  snapshot taken at tag time would see the stale, unresolved placeholder.
+  Resolving a `'ref'` claim entry (see "Claim entries" below) means reading
+  *whatever is currently at* `ownerNodeId`'s claims, not a value cached
+  earlier.
+
+A `$ref` whose `$id` doesn't exist anywhere in the payload is a field error
+("no matching \"$id\" found in this payload"), exactly as before — now
+produced for any datatype, not just `wikibase-item`.
 
 ## Dry-run / preview mode
 
@@ -109,22 +170,32 @@ Each node's `claims: Record<pid, ClaimEntry[]>` holds one of four entry
 kinds, not a plain `ParsedValue`:
 
 - `{ kind: 'resolved', parsed }` — a real value/somevalue/novalue snak,
-  ready to serialize.
+  ready to serialize. Produced for any value that resolves immediately at
+  tree-build time — which is every datatype's bare value, not just
+  `wikibase-item`'s.
 - `{ kind: 'childRef', nodeId }` — "substitute this node's QID once it's
-  created." Produced directly from a `pending-create` `ParsedValue`.
+  created." Produced directly from a `pending-create` `ParsedValue`
+  (`wikibase-item`'s inline-creation shape — still the only datatype that
+  produces this kind).
 - `{ kind: 'ref', refId, path }` — "substitute whatever `$id: refId`
-  resolves to." Produced from a `pending-ref` `ParsedValue`; converted to
-  a `dependsOn` edge during `resolveRefs`, and resolved to a concrete QID
-  at claim-build time via the shared `refIndex`.
+  resolves to," of *any* kind above (including another `'ref'`'s ultimate
+  target, transitively). Produced directly by the generic `{ $ref: "..." }`
+  detection in the value loop itself — *no* datatype parser is involved, so
+  this is the same entry kind regardless of what datatype the property is.
+  Converted to a `dependsOn` edge during `resolveRefs` (except when the
+  `$id` lives on the same node as the `$ref` — see "Why cycle detection..."
+  below), and resolved to a concrete snak at claim-build time via the
+  shared `idIndex` (see "Generic `$id`/`$ref`" above).
 - `{ kind: 'label', searchLabel, path }` — produced from a `pending-label`
   `ParsedValue`; resolved in place (mutated to `'resolved'`) by
   `resolveLabelClaims()` immediately before that node is created, never
   during a dry run.
 
-This extra indirection exists because, at the point a `wikibase-item`
-value is parsed, its eventual QID may not exist yet (inline creation) or
-may be shared with another claim elsewhere in the tree (`$ref`) — a plain
-`ParsedValue` has nowhere to carry "resolve this later, and here's how."
+This extra indirection exists because, at the point a value is parsed, its
+eventual snak may not exist yet (inline creation, or a `{ label }` search)
+or may be shared with another claim elsewhere in the tree (`$ref`) — a
+plain `ParsedValue` has nowhere to carry "resolve this later, and here's
+how."
 
 ## Qualifiers
 
@@ -197,12 +268,23 @@ A literal infinite payload is impossible (JSON is finite), so a
 structural walk of `{ create }` nesting can never loop forever — the
 `MAX_DEPTH` guard is only there to reject *pathologically deep* (but
 still finite) nesting, per DESIGN.md §11. A genuine cycle instead requires
-a `$ref` pointing back up at an ancestor's `$id`. That's why
-`topologicalOrder()` (`src/resolver/dependencyGraph.ts`) runs on the
-*fully resolved* `dependsOn` sets — built from both direct `childRef`
-edges (known immediately during the tree walk) and `ref` edges (only
-known after `resolveRefs`) — rather than being folded into the tree-build
-recursion itself.
+a `$ref` pointing back up at an ancestor's `$id` on an inline-created node
+(a `$ref` to a plain value or a `{ label }` search can never itself
+complete a cycle — see below). That's why `topologicalOrder()`
+(`src/resolver/dependencyGraph.ts`) runs on the *fully resolved*
+`dependsOn` sets — built from both direct `childRef` edges (known
+immediately during the tree walk) and `ref` edges (only known after
+`resolveRefs`, once every `$id` in the payload has been registered) —
+rather than being folded into the tree-build recursion itself.
+
+`resolveRefs` adds a `dependsOn` edge for a `'ref'` claim entry pointing at
+whichever node *owns* the `$id` it targets — the created node itself for a
+`'node'`-kind `IdBinding`, or the `ownerNodeId` of an `'entry'`-kind one
+(see "Generic `$id`/`$ref`" above) — except when that owning node is the
+very node the `$ref` lives in: a same-node `$ref` needs no edge, since
+`resolveLabelClaims` already resolves every label in a node before that
+node's own claims are built, and adding a self-edge would make
+`topologicalOrder()` see a spurious one-node cycle.
 
 ## Deferred live checks
 

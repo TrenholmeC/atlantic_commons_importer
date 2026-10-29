@@ -58,13 +58,6 @@ describe('wikibaseItemParser.parse', () => {
     await expect(wikibaseItemParser.parse({ label: '   ' }, ctxFor())).rejects.toThrow(ValidationError);
   });
 
-  it('accepts { "$ref": "org1" } as a pending-ref placeholder', async () => {
-    await expect(wikibaseItemParser.parse({ $ref: 'org1' }, ctxFor())).resolves.toEqual({
-      snakType: 'pending-ref',
-      refId: 'org1',
-    });
-  });
-
   it('accepts a { create } object when inline creation is permitted', async () => {
     const ctx = ctxFor({
       property: {

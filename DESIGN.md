@@ -140,10 +140,13 @@ them at load time. A schema's top-level `instanceOf` auto-adds the
 "instance of" statement(s). Properties can also declare **qualifiers** —
 other properties attachable to individual values of a statement (e.g.
 "instrument" on one "performer" value) — submitted as a
-`{ value, qualifiers }` wrapper instead of a bare value.
+`{ value, qualifiers }` wrapper instead of a bare value. Any top-level
+value, of any datatype, can also carry a local `$id` (composable with the
+qualifiers wrapper) for reuse elsewhere in the same payload via `$ref` —
+see §6.
 
 See `docs/schema-format.md` for the full format, worked examples, and the
-qualifier wrapper shape.
+qualifier/`$id`/`$ref` wrapper shapes.
 
 ---
 
@@ -170,7 +173,10 @@ turns a validated submission tree into actual Wikibase edits: it
 validates every property's value against its datatype parser, flattens
 any inline `{create}` objects into a dependency graph (rejecting cycles,
 deduplicating shared `$ref`s), and creates leaves-first so each inline
-sub-item's QID exists before the item referencing it is created.
+sub-item's QID exists before the item referencing it is created. `$id`/
+`$ref` tagging is generic — recognized by the resolver itself before a
+value reaches its datatype parser, so any value of any datatype (not just
+an inline-created item) can be tagged and later substituted elsewhere.
 Qualifiers attach to individual values and are resolved value-only —
 never inline-created or `$ref`'d — so they never enter the dependency
 graph. A dry-run/preview mode runs the same validation with zero API
