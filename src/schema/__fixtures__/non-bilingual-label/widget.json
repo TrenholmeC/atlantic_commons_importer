@@ -1,0 +1,7 @@
+{
+  "id": "widget",
+  "label": "Widget",
+  "description": { "en": "A schema whose label is a plain string instead of a bilingual object." },
+  "labelLanguages": ["en"],
+  "properties": []
+}

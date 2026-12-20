@@ -14,28 +14,27 @@ import { resolveRefNodeId, type BuildContext, type ClaimEntry, type PendingNode 
  * resolver adds a `pid` statement on the `subjectRef` item with the
  * `valueRef` item as its value.
  *
- * The two endpoints are **not** symmetric: `subjectRef` is the item that
- * gets *mutated* (a new statement written onto it), so it resolves to
- * *any* QID the property's value names — a node created in this same
- * submission (inline `{ create: {...} }` or an in-payload `$ref`) just as
- * much as a bare pre-existing QID/`{id}`/`{label}` reference. `valueRef`
- * (and every qualifier's `valueRef`) is only ever *read*, never written
- * to, so it stays scoped to same-tree items only — using an arbitrary
- * pre-existing item's QID as a value is no different from any other
- * property value, but *only ever mutating items this submission actually
- * created* is the one guarantee that keeps this feature from silently
- * editing unrelated existing wiki items as a side effect of some other
- * item's `valueRef`.
+ * `subjectRef` is the one thing actually *mutated* (a new statement
+ * written onto it), so it resolves to *any* QID the property names — a
+ * node created in this same submission (inline `{ create: {...} }` or an
+ * in-payload `$ref`) just as much as a bare pre-existing QID/`{id}`/
+ * `{label}` reference. Linking a song to an *already-existing* album by
+ * QID still gets that album tagged "has part" back. `valueRef` is only
+ * ever *read*, so the same reasoning applies there too — a value is a
+ * value regardless of whether it came from this submission or a
+ * pre-existing item (e.g. copying an album's own, already-existing,
+ * performer onto every song it implies one onto).
  *
- * Declared qualifiers resolve a `valueRef` of their own, against the same
- * node, in one of two ways: a plain ref (`"$self"` or a property pid)
- * resolves to another same-tree node's QID exactly like `valueRef` does; a
- * `"<pid>.<qualifierPid>"` ref instead *copies* whatever literal value
- * `qualifierPid` already has on the specific claim entry that produced
- * the matching endpoint (`<pid>` must be this declaration's own
- * `subjectRef` or `valueRef`) — e.g. carrying a "series ordinal" qualifier
- * on "part of" over onto the reciprocal "has part" statement, even when
- * "part of" names a pre-existing album.
+ * A declared qualifier's own `valueRef` is narrower, though: a plain ref
+ * (`"$self"` or a property pid) resolves to another *same-tree* node's
+ * QID only — never a pre-existing item — since unlike the main value,
+ * there's no concrete motivating case for it and staying conservative
+ * there is free. The other form, `"<pid>.<qualifierPid>"`, instead
+ * *copies* whatever literal value `qualifierPid` already has on the
+ * specific claim entry that produced the matching endpoint (`<pid>` must
+ * be this declaration's own `subjectRef` or `valueRef`) — e.g. carrying a
+ * "series ordinal" qualifier on "part of" over onto the reciprocal "has
+ * part" statement, even when "part of" names a pre-existing album.
  *
  * This runs as a second pass, strictly after the whole tree has been
  * created (never after a partial failure, and never during `dryRun`) —
@@ -64,7 +63,7 @@ interface ImpliedStatementPlan {
   qualifiers: ImpliedStatementQualifierPlan[];
 }
 
-/** One resolved qualifier for an implied statement, for preview/dry-run display (no QIDs exist yet). */
+/** One resolved qualifier for an implied statement, for preview/dry-run display (no QIDs exist yet). Always same-tree (see the module doc comment above). */
 export interface ImpliedStatementPreviewQualifier {
   pid: string;
   /** Present for a plain ref (resolves to another same-tree node). */
@@ -76,7 +75,10 @@ export interface ImpliedStatementPreviewQualifier {
 /** Describes one implied statement that *would* be added to a same-tree node, for preview/dry-run display (no QIDs exist yet). */
 export interface ImpliedStatementPreviewEntry {
   pid: string;
-  valueNodeId: string;
+  /** Present when valueRef resolves to another same-tree node. */
+  valueNodeId?: string;
+  /** Present when valueRef resolves to a bare pre-existing QID/`{id}`/`{label}` reference instead. */
+  valueQid?: string;
   qualifiers?: ImpliedStatementPreviewQualifier[];
 }
 
@@ -84,7 +86,10 @@ export interface ImpliedStatementPreviewEntry {
 export interface ImpliedStatementPreviewOnExistingItem {
   qid: string;
   pid: string;
-  valueNodeId: string;
+  /** Present when valueRef resolves to another same-tree node. */
+  valueNodeId?: string;
+  /** Present when valueRef resolves to a bare pre-existing QID/`{id}`/`{label}` reference instead. */
+  valueQid?: string;
   qualifiers?: ImpliedStatementPreviewQualifier[];
 }
 
@@ -106,14 +111,16 @@ function extractBareQid(entry: ClaimEntry): string | undefined {
 }
 
 /**
- * Resolves a `valueRef`/qualifier-`valueRef` to the same-tree node(s) it
+ * Resolves a qualifier's plain `valueRef` to the same-tree node(s) it
  * points at, before anything is created — `"$self"` is always `node`
  * itself; a property pid resolves via that property's `childRef`/`ref`
  * claim entries (the only kinds that can point at a tree node before
- * creation — a bare QID/`{id}` value is always a pre-existing item, never
- * a same-tree node, as far as preview can tell).
+ * creation). Unlike `subjectRef`/`valueRef` themselves (see
+ * `resolveEndpointPreview` below), this intentionally never resolves a
+ * bare pre-existing QID — qualifier refs stay same-tree-only (see the
+ * module doc comment above).
  */
-function resolveRefToNodeIds(node: PendingNode, ref: string, ctx: BuildContext): ResolvedEndpoint<string>[] {
+function resolveQualifierRefToNodeIds(node: PendingNode, ref: string, ctx: BuildContext): ResolvedEndpoint<string>[] {
   if (ref === '$self') return [{ value: node.nodeId }];
   const resolved: ResolvedEndpoint<string>[] = [];
   for (const entry of node.claims[ref] ?? []) {
@@ -126,13 +133,29 @@ function resolveRefToNodeIds(node: PendingNode, ref: string, ctx: BuildContext):
   return resolved;
 }
 
-/** Resolves a `subjectRef` to the bare pre-existing QID(s) it names, before anything is created — never `"$self"` (always a same-tree node, handled by `resolveRefToNodeIds`). */
-function resolveSubjectRefToExistingQids(node: PendingNode, ref: string): ResolvedEndpoint<string>[] {
-  if (ref === '$self') return [];
-  const resolved: ResolvedEndpoint<string>[] = [];
+/** One `subjectRef`/`valueRef` resolution, before anything is created: either a same-tree node (not yet given a QID) or a bare pre-existing QID/`{id}`/`{label}` reference. */
+type PreviewEndpoint = { kind: 'node' | 'existing'; value: string; entry?: ClaimEntry };
+
+/**
+ * Resolves a `subjectRef`/`valueRef` to *every* endpoint it names, before
+ * anything is created — both same-tree nodes (`childRef`/`ref` claim
+ * entries) and bare pre-existing QID/`{id}`/`{label}` references
+ * (`extractBareQid()`), since both are valid for either endpoint (see the
+ * module doc comment above). `"$self"` is always the node itself.
+ */
+function resolveEndpointPreview(node: PendingNode, ref: string, ctx: BuildContext): PreviewEndpoint[] {
+  if (ref === '$self') return [{ kind: 'node', value: node.nodeId }];
+  const resolved: PreviewEndpoint[] = [];
   for (const entry of node.claims[ref] ?? []) {
-    const qid = extractBareQid(entry);
-    if (qid) resolved.push({ value: qid, entry });
+    if (entry.kind === 'childRef') {
+      resolved.push({ kind: 'node', value: entry.nodeId, entry });
+    } else if (entry.kind === 'ref') {
+      const targetNodeId = resolveRefNodeId(ctx, entry.refId);
+      if (targetNodeId) resolved.push({ kind: 'node', value: targetNodeId, entry });
+    } else {
+      const qid = extractBareQid(entry);
+      if (qid) resolved.push({ kind: 'existing', value: qid, entry });
+    }
   }
   return resolved;
 }
@@ -179,19 +202,25 @@ function buildPreviewQualifiers(
       }
       continue;
     }
-    for (const qualifierNode of resolveRefToNodeIds(node, qualifierDecl.valueRef, ctx)) {
+    for (const qualifierNode of resolveQualifierRefToNodeIds(node, qualifierDecl.valueRef, ctx)) {
       qualifiers.push({ pid: qualifierDecl.pid, valueNodeId: qualifierNode.value });
     }
   }
   return qualifiers;
 }
 
+/** Builds the `{ valueNodeId }` or `{ valueQid }` half of a preview entry, from a resolved value endpoint. */
+function valuePreviewFields(valueEndpoint: PreviewEndpoint): { valueNodeId: string } | { valueQid: string } {
+  return valueEndpoint.kind === 'node' ? { valueNodeId: valueEndpoint.value } : { valueQid: valueEndpoint.value };
+}
+
 /**
  * The dry-run/preview counterpart to `planImpliedStatements` below, for the
  * common case: `subjectRef` names another node *also created in this same
- * submission*. Resolves `subjectRef`/`valueRef` to tree nodeIds and records
- * one preview entry per resolved (subject, value) pair, keyed by the
- * subject nodeId (the node that would receive the new statement). See
+ * submission*. Resolves `subjectRef` to same-tree nodeIds and `valueRef` to
+ * either a same-tree nodeId or a pre-existing QID, recording one preview
+ * entry per resolved (subject, value) pair, keyed by the subject nodeId
+ * (the node that would receive the new statement). See
  * `planImpliedStatementsPreviewOnExistingItems` for the case where
  * `subjectRef` instead names a pre-existing item.
  */
@@ -203,15 +232,15 @@ export function planImpliedStatementsPreview(ctx: BuildContext): Map<string, Imp
     if (!schema) continue;
 
     for (const decl of schema.impliedStatements ?? []) {
-      const subjectEndpoints = resolveRefToNodeIds(node, decl.subjectRef, ctx);
-      const valueEndpoints = resolveRefToNodeIds(node, decl.valueRef, ctx);
+      const subjectEndpoints = resolveEndpointPreview(node, decl.subjectRef, ctx).filter((e) => e.kind === 'node');
+      const valueEndpoints = resolveEndpointPreview(node, decl.valueRef, ctx);
       if (subjectEndpoints.length === 0 || valueEndpoints.length === 0) continue;
 
       for (const subjectEndpoint of subjectEndpoints) {
         for (const valueEndpoint of valueEndpoints) {
           const qualifiers = buildPreviewQualifiers(decl.qualifiers, decl, subjectEndpoint.entry, valueEndpoint.entry, node, ctx);
           const list = result.get(subjectEndpoint.value) ?? [];
-          list.push({ pid: decl.pid, valueNodeId: valueEndpoint.value, ...(qualifiers.length > 0 ? { qualifiers } : {}) });
+          list.push({ pid: decl.pid, ...valuePreviewFields(valueEndpoint), ...(qualifiers.length > 0 ? { qualifiers } : {}) });
           result.set(subjectEndpoint.value, list);
         }
       }
@@ -237,8 +266,8 @@ export function planImpliedStatementsPreviewOnExistingItems(ctx: BuildContext): 
     if (!schema) continue;
 
     for (const decl of schema.impliedStatements ?? []) {
-      const subjectEndpoints = resolveSubjectRefToExistingQids(node, decl.subjectRef);
-      const valueEndpoints = resolveRefToNodeIds(node, decl.valueRef, ctx);
+      const subjectEndpoints = resolveEndpointPreview(node, decl.subjectRef, ctx).filter((e) => e.kind === 'existing');
+      const valueEndpoints = resolveEndpointPreview(node, decl.valueRef, ctx);
       if (subjectEndpoints.length === 0 || valueEndpoints.length === 0) continue;
 
       for (const subjectEndpoint of subjectEndpoints) {
@@ -247,7 +276,7 @@ export function planImpliedStatementsPreviewOnExistingItems(ctx: BuildContext): 
           result.push({
             qid: subjectEndpoint.value,
             pid: decl.pid,
-            valueNodeId: valueEndpoint.value,
+            ...valuePreviewFields(valueEndpoint),
             ...(qualifiers.length > 0 ? { qualifiers } : {}),
           });
         }
@@ -274,14 +303,10 @@ function resolveEntryToQid(entry: ClaimEntry, ctx: BuildContext, qidByNode: Map<
  * Resolves a ref to the real QID(s) it points at, once every node has a
  * real QID in `qidByNode`. When `sameTreeQids` is given, a resolved QID
  * only qualifies if it's itself one of `sameTreeQids`'s values — i.e. a
- * node created in this same submission, not some unrelated item merely
- * referenced by QID/`{id}`/`{label}`; `valueRef` and qualifier `valueRef`s
- * always pass `sameTreeQids` (they're only ever read, so same-tree-ness
- * doesn't matter for safety — see the module doc comment above — but
- * resolving a value from an arbitrary pre-existing item isn't a case this
- * feature's callers need, so it stays scoped the same way it always has).
- * When omitted (used for `subjectRef` only), *any* resolved QID qualifies,
- * since `subjectRef` is the one thing actually being written to.
+ * node created in this same submission — used only for a qualifier's
+ * plain `valueRef`, which stays same-tree-only (see the module doc
+ * comment above). `subjectRef` and `valueRef` themselves call this with
+ * `sameTreeQids` omitted, so *any* resolved QID qualifies for either.
  */
 function resolveRefToQids(
   node: PendingNode,
@@ -341,9 +366,10 @@ function buildQualifierPlans(
 
 /**
  * Finds every implied-statement opportunity across the whole tree, once
- * every node has a real QID in `qidByNode`. `subjectRef` resolves to *any*
- * QID (same-tree or pre-existing — see the module doc comment above);
- * `valueRef` and qualifier `valueRef`s stay scoped to same-tree QIDs only.
+ * every node has a real QID in `qidByNode`. Both `subjectRef` and
+ * `valueRef` resolve to *any* QID (same-tree or pre-existing — see the
+ * module doc comment above); qualifier `valueRef`s stay scoped to
+ * same-tree QIDs only.
  */
 function planImpliedStatements(ctx: BuildContext, qidByNode: Map<string, string>): ImpliedStatementPlan[] {
   const sameTreeQids = new Set(qidByNode.values());
@@ -355,7 +381,7 @@ function planImpliedStatements(ctx: BuildContext, qidByNode: Map<string, string>
 
     for (const decl of schema.impliedStatements ?? []) {
       const subjectEndpoints = resolveRefToQids(node, decl.subjectRef, ctx, qidByNode);
-      const valueEndpoints = resolveRefToQids(node, decl.valueRef, ctx, qidByNode, sameTreeQids);
+      const valueEndpoints = resolveRefToQids(node, decl.valueRef, ctx, qidByNode);
       if (subjectEndpoints.length === 0 || valueEndpoints.length === 0) continue;
 
       for (const subjectEndpoint of subjectEndpoints) {

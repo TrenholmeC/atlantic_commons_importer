@@ -1,7 +1,13 @@
 {
   "id": "dup",
-  "label": "Dup A",
-  "description": "First definition of a duplicated schema id.",
-  "labelLanguages": ["en"],
+  "label": {
+    "en": "Dup A"
+  },
+  "description": {
+    "en": "First definition of a duplicated schema id."
+  },
+  "labelLanguages": [
+    "en"
+  ],
   "properties": []
 }

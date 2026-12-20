@@ -34,11 +34,22 @@
     return 'en';
   }
 
-  function interpolate(template, vars) {
+  /**
+   * A var's value is normally a plain string (e.g. the `{id}` in
+   * "Unknown schema {id}"), but can also be a bilingual `{en, 'fr-ca'?}`
+   * object — a schema's own `label` (DESIGN.md §13) substituted into a
+   * chrome string like "Create {schema}" — resolved against the language
+   * being applied, falling back to `en`.
+   */
+  function interpolate(template, vars, lang) {
     var text = template;
     for (var key in vars) {
       if (Object.prototype.hasOwnProperty.call(vars, key)) {
-        text = text.split('{' + key + '}').join(vars[key]);
+        var value = vars[key];
+        if (value && typeof value === 'object') {
+          value = value[lang] || value.en;
+        }
+        text = text.split('{' + key + '}').join(value);
       }
     }
     return text;
@@ -56,7 +67,7 @@
       if (!entry) continue;
       var varsAttr = el.getAttribute('data-i18n-vars');
       var vars = varsAttr ? JSON.parse(varsAttr) : {};
-      el.textContent = interpolate(entry[lang] || entry.en, vars);
+      el.textContent = interpolate(entry[lang] || entry.en, vars, lang);
     }
 
     var fieldLabels = document.querySelectorAll('[data-label-en]');

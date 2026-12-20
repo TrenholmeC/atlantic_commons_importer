@@ -1,8 +1,8 @@
 import { parserRegistry } from '../../datatypes/registry';
 import type { DatatypeParser } from '../../datatypes/types';
-import type { StringKey, UiLang } from '../../i18n/translations';
+import { pickLocalized, type StringKey, type UiLang } from '../../i18n/translations';
 import type { SchemaRegistry } from '../../schema/loadSchemas';
-import type { Cardinality, PropertySpec, QualifierSpec } from '../../schema/schemaTypes';
+import type { Cardinality, ItemSchema, LocalizedText, PropertySpec, QualifierSpec } from '../../schema/schemaTypes';
 
 /**
  * Builds the schema-driven "properties" portion of the create-item form
@@ -43,7 +43,7 @@ export interface RenderedQualifierField extends QualifierSpec, RenderedValueMeta
  */
 export interface RenderedInlineForm {
   schemaId: string;
-  schemaLabel: string;
+  schemaLabel: LocalizedText;
   labelLanguages: readonly string[];
   fields: RenderedField[];
 }
@@ -74,12 +74,30 @@ export function computeValueMeta(datatype: string, cardinality: Cardinality): Re
 }
 
 /**
+ * A nested field the owning schema already sets automatically: `ownerSchema`
+ * declares an `impliedStatements` entry whose `subjectRef` is `prop.pid`
+ * itself (docs/schema-format.md) — i.e. one that resolves its subject to
+ * *this* inline-created item — so that entry's own `pid` will be written
+ * onto the new item as soon as the whole tree is created, regardless of
+ * what the sub-form says. Showing it as an editable field would be
+ * redundant at best (or actively misleading, if someone fills in a value
+ * that then gets silently overwritten) — see docs/web-form.md "Inline
+ * item creation".
+ */
+function impliedPidsForInlineCreate(ownerSchema: ItemSchema, prop: PropertySpec): Set<string> {
+  return new Set((ownerSchema.impliedStatements ?? []).filter((decl) => decl.subjectRef === prop.pid).map((decl) => decl.pid));
+}
+
+/**
  * `allowInline` caps recursion at one level: true for a schema's own
  * top-level properties, false when building a `RenderedInlineForm`'s
  * nested `fields`, so a nested field's own `allowInlineCreation` is
  * simply ignored rather than expanding into a second nested sub-form.
+ * `ownerSchema` is whichever schema `prop` is declared on — needed only
+ * to compute `impliedPidsForInlineCreate()` above when `prop` itself
+ * turns out to allow inline creation.
  */
-export function toRenderedField(prop: PropertySpec, registry: SchemaRegistry, allowInline: boolean): RenderedField {
+export function toRenderedField(prop: PropertySpec, registry: SchemaRegistry, allowInline: boolean, ownerSchema: ItemSchema): RenderedField {
   const meta = computeValueMeta(prop.datatype, prop.cardinality);
   const qualifierFields: RenderedQualifierField[] = (prop.qualifiers ?? []).map((q) => ({
     ...q,
@@ -90,11 +108,14 @@ export function toRenderedField(prop: PropertySpec, registry: SchemaRegistry, al
   if (allowInline && prop.allowInlineCreation && prop.inlineSchema) {
     const inlineSchema = registry.get(prop.inlineSchema);
     if (inlineSchema) {
+      const impliedPids = impliedPidsForInlineCreate(ownerSchema, prop);
       inlineForm = {
         schemaId: inlineSchema.id,
         schemaLabel: inlineSchema.label,
         labelLanguages: inlineSchema.labelLanguages,
-        fields: inlineSchema.properties.map((p) => toRenderedField(p, registry, false)),
+        fields: inlineSchema.properties
+          .filter((p) => !impliedPids.has(p.pid))
+          .map((p) => toRenderedField(p, registry, false, inlineSchema)),
       };
     }
   }
@@ -202,7 +223,7 @@ function renderInlineCreateForm(ownerPid: string, rowIdx: string, inlineForm: Re
     // adds/removes `hidden` once it knows JS is actually running.
     `<fieldset class="inline-create-form" data-role="inline-create-form">` +
     `<legend data-i18n="newItemLegend" data-i18n-vars="${escapeHtml(JSON.stringify({ schema: inlineForm.schemaLabel }))}">` +
-    `${t('newItemLegend', { schema: inlineForm.schemaLabel })}</legend>` +
+    `${t('newItemLegend', { schema: pickLocalized(inlineForm.schemaLabel, lang) })}</legend>` +
     `<fieldset><legend data-i18n="labelsLegend">${t('labelsLegend')}</legend>${labelsFields}</fieldset>` +
     `<fieldset><legend data-i18n="descriptionsLegend">${t('descriptionsLegend')}</legend>${descriptionsFields}</fieldset>` +
     nestedFieldsHtml +
@@ -245,7 +266,26 @@ function renderWrappedRow(
   return `<div class="value-row">${rowContentHtml}${removeBtn}</div>${inlineCreateFormHtml}${qualifiersHtml}`;
 }
 
-/** A nested (one-level-deep) sub-form field: the simpler, original rendering rules — plain value or plain repeat-group, with qualifier UI only when non-repeatable (docs/web-form.md) — and never its own inline-create toggle (`allowInline: false` when it was built — see `toRenderedField`). */
+/**
+ * A nested (one-level-deep) sub-form field: the simpler, original rendering
+ * rules — plain value or plain repeat-group, with qualifier UI only when
+ * non-repeatable (docs/web-form.md) — and never its own inline-create
+ * toggle (`allowInline: false` when it was built — see `toRenderedField`).
+ *
+ * Deliberately never renders the HTML `required` attribute, unlike a
+ * top-level field: this field lives inside an `.inline-create-form` that
+ * starts out `hidden` whenever "existing item" (the default) is selected
+ * (`public/js/inline-create-toggle.js`) — a `required` field inside a
+ * hidden container can't be focused to show the native validation bubble,
+ * which browsers treat as a hard error that blocks the whole form from
+ * submitting at all ("An invalid form control ... is not focusable"),
+ * even though the browser itself hid it. The server's own validation
+ * (`/api/items`) still enforces `cardinality.min` exactly the same either
+ * way, so nothing is actually left unchecked — only the instant
+ * client-side feedback is traded for a round trip. The `*` in the legend
+ * still indicates which nested fields are required, for whenever "create
+ * new" is actually used.
+ */
 function renderNestedField(field: RenderedField, lang: UiLang, t: Translator, namePrefix: string): string {
   const legend = `<legend><span ${labelDataAttrs(field.labels)}>${escapeHtml(field.labels[lang] ?? field.labels.en)}</span> (${field.pid})${field.cardinality.min > 0 ? ' *' : ''}</legend>`;
 
@@ -256,19 +296,19 @@ function renderNestedField(field: RenderedField, lang: UiLang, t: Translator, na
   if (!field.repeatable && field.qualifierFields.length > 0) {
     const valueName = `${valuePrefix}[0][value]`;
     body =
-      `<div class="value-row"><input type="${inputType(field.formInputType)}" name="${valueName}" ${field.cardinality.min > 0 ? 'required' : ''} /></div>` +
+      `<div class="value-row"><input type="${inputType(field.formInputType)}" name="${valueName}" /></div>` +
       `<fieldset class="qualifiers"><legend data-i18n="qualifiersLegend">${t('qualifiersLegend')}</legend>` +
       field.qualifierFields.map((q) => renderQualifierGroup(valuePrefix, flatIdBase, '0', q, lang, t)).join('') +
       `</fieldset>`;
   } else if (!field.repeatable) {
     const valueName = `${valuePrefix}[]`;
-    body = `<div class="value-row"><input type="${inputType(field.formInputType)}" name="${valueName}" ${field.cardinality.min > 0 ? 'required' : ''} /></div>`;
+    body = `<div class="value-row"><input type="${inputType(field.formInputType)}" name="${valueName}" /></div>`;
   } else {
     const groupId = flatIdBase;
     const valueName = `${valuePrefix}[]`;
     const slots = Array.from(
       { length: field.initialSlots },
-      (_, i) => `<div class="value-row"><input type="text" name="${valueName}" ${i === 0 && field.cardinality.min > 0 ? 'required' : ''} /></div>`,
+      () => `<div class="value-row"><input type="text" name="${valueName}" /></div>`,
     ).join('');
     body =
       `<div class="repeat-group" data-pid="${groupId}">${slots}</div>` +

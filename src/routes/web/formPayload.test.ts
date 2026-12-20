@@ -4,8 +4,8 @@ import { buildItemPayload } from './formPayload';
 
 const songSchema: ItemSchema = {
   id: 'song',
-  label: 'Song',
-  description: 'A stand alone song or a track from an album.',
+  label: { en: 'Song' },
+  description: { en: 'A stand alone song or a track from an album.' },
   labelLanguages: ['en', 'fr-ca'],
   instanceOf: ['Q1062'],
   properties: [

@@ -13,8 +13,8 @@ function fakeRegistry(schemas: ItemSchema[]): SchemaRegistry {
 
 const widgetSchema: ItemSchema = {
   id: 'widget',
-  label: 'Widget',
-  description: 'A widget.',
+  label: { en: 'Widget' },
+  description: { en: 'A widget.' },
   labelLanguages: ['en'],
   instanceOf: ['Q1'],
   properties: [
@@ -149,6 +149,31 @@ describe('planImpliedStatementsPreview', () => {
     ]);
   });
 
+  it('describes a valueRef that resolves to a bare pre-existing QID as valueQid, not valueNodeId', () => {
+    const schemaWithPlainValueRef: ItemSchema = {
+      ...widgetSchema,
+      impliedStatements: [{ pid: 'P46', subjectRef: 'P33', valueRef: 'P26' }],
+    };
+    const root = makeNode({
+      nodeId: '$root',
+      claims: {
+        P33: [{ kind: 'childRef', nodeId: 'album1' }],
+        P26: [{ kind: 'resolved', parsed: { snakType: 'value', dataValue: { type: 'wikibase-entityid', value: { id: 'Q500' } } } }],
+      },
+    });
+    const album = makeNode({ nodeId: 'album1' });
+    const ctx: BuildContext = {
+      schemas: fakeRegistry([schemaWithPlainValueRef]),
+      nodes: new Map([['$root', root], ['album1', album]]),
+      idIndex: new Map(),
+      fieldErrors: [],
+      nextAutoId: () => 'unused',
+    };
+
+    const plan = planImpliedStatementsPreview(ctx);
+    expect(plan.get('album1')).toEqual([{ pid: 'P46', valueQid: 'Q500' }]);
+  });
+
   it('omits the whole entry when subjectRef has no resolvable value', () => {
     const root = makeNode({ nodeId: '$root', claims: {} });
     const ctx = makeCtx([root]);
@@ -208,6 +233,30 @@ describe('planImpliedStatementsPreviewOnExistingItems', () => {
 
     const plan = planImpliedStatementsPreviewOnExistingItems(ctx);
     expect(plan).toEqual([{ qid: 'Q999', pid: 'P46', valueNodeId: '$root', qualifiers: [{ pid: 'P34', copiedValue: '3' }] }]);
+  });
+
+  it('describes a pre-existing subject AND a pre-existing value together', () => {
+    const schemaWithPlainValueRef: ItemSchema = {
+      ...widgetSchema,
+      impliedStatements: [{ pid: 'P46', subjectRef: 'P33', valueRef: 'P26' }],
+    };
+    const root = makeNode({
+      nodeId: '$root',
+      claims: {
+        P33: [{ kind: 'resolved', parsed: { snakType: 'value', dataValue: { type: 'wikibase-entityid', value: { id: 'Q999' } } } }],
+        P26: [{ kind: 'resolved', parsed: { snakType: 'value', dataValue: { type: 'wikibase-entityid', value: { id: 'Q500' } } } }],
+      },
+    });
+    const ctx: BuildContext = {
+      schemas: fakeRegistry([schemaWithPlainValueRef]),
+      nodes: new Map([['$root', root]]),
+      idIndex: new Map(),
+      fieldErrors: [],
+      nextAutoId: () => 'unused',
+    };
+
+    const plan = planImpliedStatementsPreviewOnExistingItems(ctx);
+    expect(plan).toEqual([{ qid: 'Q999', pid: 'P46', valueQid: 'Q500' }]);
   });
 
   it('does not describe a childRef/ref target (those are same-tree, handled by planImpliedStatementsPreview instead)', () => {
@@ -407,7 +456,7 @@ describe('applyImpliedStatements', () => {
     });
   });
 
-  it('skips when valueRef (unlike subjectRef) names a pre-existing item outside this tree', async () => {
+  it('writes a value from a pre-existing item too — valueRef is unrestricted just like subjectRef', async () => {
     const schemaWithPlainValueRef: ItemSchema = {
       ...widgetSchema,
       impliedStatements: [{ pid: 'P46', subjectRef: '$self', valueRef: 'P33' }],
@@ -434,7 +483,49 @@ describe('applyImpliedStatements', () => {
     const errors = await applyImpliedStatements(ctx, qidByNode, fakeAuth(), wikibase);
 
     expect(errors).toEqual([]);
-    expect(addClaims).not.toHaveBeenCalled();
+    expect(addClaims).toHaveBeenCalledWith(
+      'Q100',
+      { P46: [expect.objectContaining({ mainsnak: expect.objectContaining({ datavalue: { type: 'wikibase-entityid', value: { id: 'Q999' } } }) })] },
+      expect.anything(),
+      undefined,
+    );
+  });
+
+  it('still restricts a qualifier\'s own plain valueRef to same-tree items only', async () => {
+    const schemaWithPlainQualifierRef: ItemSchema = {
+      ...widgetSchema,
+      impliedStatements: [{ pid: 'P46', subjectRef: '$self', valueRef: '$self', qualifiers: [{ pid: 'P50', valueRef: 'P26' }] }],
+    };
+    const root: PendingNode = {
+      schemaId: 'widget',
+      labels: { en: 'root' },
+      claims: { P26: [{ kind: 'resolved', parsed: { snakType: 'value', dataValue: { type: 'wikibase-entityid', value: { id: 'Q999' } } } }] },
+      dependsOn: new Set(),
+      nodeId: '$root',
+    };
+    const ctx: BuildContext = {
+      schemas: fakeRegistry([schemaWithPlainQualifierRef]),
+      nodes: new Map([['$root', root]]),
+      idIndex: new Map(),
+      fieldErrors: [],
+      nextAutoId: () => 'unused',
+    };
+    const qidByNode = new Map([['$root', 'Q100']]);
+
+    const addClaims = vi.fn(async (..._args: unknown[]): Promise<void> => undefined);
+    const wikibase = { addClaims } as unknown as WikibaseApiClient;
+
+    await applyImpliedStatements(ctx, qidByNode, fakeAuth(), wikibase);
+
+    const [, claims] = addClaims.mock.calls[0];
+    expect(claims).toEqual({
+      P46: [
+        expect.objectContaining({
+          mainsnak: expect.objectContaining({ datavalue: { type: 'wikibase-entityid', value: { id: 'Q100' } } }),
+        }),
+      ],
+    });
+    expect((claims as Record<string, unknown[]>).P46[0]).not.toHaveProperty('qualifiers');
   });
 
   it('reports a write failure non-fatally instead of throwing', async () => {

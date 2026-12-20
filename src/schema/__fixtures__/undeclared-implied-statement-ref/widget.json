@@ -1,12 +1,28 @@
 {
   "id": "widget",
-  "label": "Widget",
-  "description": "An impliedStatements subjectRef naming a property this schema never declares.",
-  "labelLanguages": ["en"],
+  "label": {
+    "en": "Widget"
+  },
+  "description": {
+    "en": "An impliedStatements subjectRef naming a property this schema never declares."
+  },
+  "labelLanguages": [
+    "en"
+  ],
   "properties": [
-    { "pid": "P33", "cardinality": { "min": 0, "max": 1 } }
+    {
+      "pid": "P33",
+      "cardinality": {
+        "min": 0,
+        "max": 1
+      }
+    }
   ],
   "impliedStatements": [
-    { "pid": "P46", "subjectRef": "P999", "valueRef": "$self" }
+    {
+      "pid": "P46",
+      "subjectRef": "P999",
+      "valueRef": "$self"
+    }
   ]
 }

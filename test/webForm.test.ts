@@ -57,6 +57,18 @@ describe('web form routes', () => {
     expect(res.text).toContain('/items/new/song');
   });
 
+  it("renders a schema's own bilingual label/description in the chosen language on GET /, with both languages embedded for client-side swapping", async () => {
+    const { app } = buildTestApp();
+
+    const resEn = await request(app).get('/').set('Accept-Language', 'en');
+    expect(resEn.text).toMatch(/data-label-en="Song" data-label-fr-ca="Chanson">Song<\/strong>/);
+    expect(resEn.text).toMatch(/data-label-en="A stand alone song[^"]*" data-label-fr-ca="Une chanson autonome[^"]*">A stand alone song/);
+
+    const resFr = await request(app).get('/').set('Accept-Language', 'fr-CA');
+    expect(resFr.text).toMatch(/data-label-en="Song" data-label-fr-ca="Chanson">Chanson<\/strong>/);
+    expect(resFr.text).toMatch(/data-label-en="A stand alone song[^"]*" data-label-fr-ca="Une chanson autonome[^"]*">Une chanson autonome/);
+  });
+
   it('defaults to English chrome text with no Accept-Language header', async () => {
     const { app } = buildTestApp();
     const res = await request(app).get('/items/new/song');
@@ -80,6 +92,24 @@ describe('web form routes', () => {
     expect(res.text).not.toContain('Labels</legend>');
     expect(res.text).toContain('Créer l&#39;élément');
     expect(res.text).toMatch(/data-label-fr-ca="interprète">interprète<\/span>/);
+  });
+
+  it("renders the create-item form's title/heading/hint from the schema's own bilingual label/description, with the full bilingual object embedded for client-side language switching", async () => {
+    const { app } = buildTestApp();
+
+    const resEn = await request(app).get('/items/new/song').set('Accept-Language', 'en');
+    expect(resEn.text).toContain('Create Song — Atlantic Commons Item Importer');
+    expect(resEn.text).toContain('Create a new &quot;Song&quot; item');
+    expect(resEn.text).toMatch(/<p class="hint" data-label-en="A stand alone song[^"]*" data-label-fr-ca="Une chanson autonome[^"]*">A stand alone song/);
+    // Both languages travel in data-i18n-vars (not just the one rendered),
+    // so public/js/lang-switch.js can re-interpolate "{schema}" itself on
+    // a client-side switch without a server round trip.
+    expect(resEn.text).toContain('data-i18n-vars="{&quot;schema&quot;:{&quot;en&quot;:&quot;Song&quot;,&quot;fr-ca&quot;:&quot;Chanson&quot;}}"');
+
+    const resFr = await request(app).get('/items/new/song').set('Accept-Language', 'fr-CA');
+    expect(resFr.text).toContain('Créer Chanson — Importateur d&#39;éléments Atlantic Commons');
+    expect(resFr.text).toContain('Créer un nouvel élément « Chanson »');
+    expect(resFr.text).toMatch(/<p class="hint" data-label-en="A stand alone song[^"]*" data-label-fr-ca="Une chanson autonome[^"]*">Une chanson autonome/);
   });
 
   it('ignores a ?lang query param now that the switch lives in localStorage, not the URL', async () => {
@@ -327,11 +357,20 @@ describe('web form routes', () => {
       expect(res.text).toContain('name="inline-toggle-P32-0" value="create"');
       expect(res.text).toContain('name="properties[P32][0][value]"');
       // The nested song sub-form, capped at one level (its own "part of"
-      // never gets its own inline-create toggle, just a plain input).
+      // never gets its own inline-create toggle, just a plain input) —
+      // minus "part of" (P33) and "performer" (P26), both of which album's
+      // own impliedStatements (docs/schema-format.md) already set
+      // automatically on every song created this way (P33 pointing back at
+      // the album, P26 copied from the album's own performer), so neither
+      // is shown as an editable field.
       expect(res.text).toContain('data-role="inline-create-form"');
       expect(res.text).toContain('name="properties[P32][0][create][labels][en]"');
-      expect(res.text).toContain('name="properties[P32][0][create][properties][P33][0][value]"');
+      expect(res.text).not.toContain('name="properties[P32][0][create][properties][P33]');
+      expect(res.text).not.toContain('name="properties[P32][0][create][properties][P26]');
       expect(res.text).not.toContain('inline-toggle-P32-0-create');
+      // The nested song's own "YouTube video ID" (P35) is unaffected —
+      // nothing implies it.
+      expect(res.text).toContain('name="properties[P32][0][create][properties][P35][]"');
       // The outer "has part" row's own qualifier (series ordinal).
       expect(res.text).toContain('name="properties[P32][0][qualifiers][P34][]"');
     });
@@ -361,17 +400,19 @@ describe('web form routes', () => {
         'properties[P26][]': 'Q1',
         'properties[P32][0][value]': '',
         'properties[P32][0][create][labels][en]': 'New Song',
-        'properties[P32][0][create][properties][P33][0][value]': 'Q2',
-        'properties[P32][0][create][properties][P33][0][qualifiers][P34][]': '',
-        'properties[P32][0][create][properties][P26][]': 'Q1',
+        'properties[P32][0][create][properties][P35][]': 'abc123',
         'properties[P32][0][qualifiers][P34][]': '1',
       });
 
       expect(postRes.status).toBe(201);
       const payload = getCapturedPayload() as { properties: Record<string, unknown> };
+      // No "part of" (P33) or "performer" (P26) here — the rendered form
+      // never offers either (see the rendering test above), since album's
+      // own impliedStatements sets both automatically once the song is
+      // actually created.
       expect(payload.properties.P32).toEqual([
         {
-          value: { create: { labels: { en: 'New Song' }, properties: { P33: ['Q2'], P26: ['Q1'] } } },
+          value: { create: { labels: { en: 'New Song' }, properties: { P35: ['abc123'] } } },
           qualifiers: { P34: ['1'] },
         },
       ]);

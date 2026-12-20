@@ -16,8 +16,8 @@
   <ul class="schema-list">
     <% it.schemas.forEach(function(schema){ %>
     <li>
-      <a href="/items/new/<%= schema.id %>"><strong><%= schema.label %></strong></a>
-      — <span class="hint"><%= schema.description %></span>
+      <a href="/items/new/<%= schema.id %>"><strong data-label-en="<%= schema.label.en %>" data-label-fr-ca="<%= schema.label['fr-ca'] ?? '' %>"><%= schema.label[it.lang] ?? schema.label.en %></strong></a>
+      — <span class="hint" data-label-en="<%= schema.description.en %>" data-label-fr-ca="<%= schema.description['fr-ca'] ?? '' %>"><%= schema.description[it.lang] ?? schema.description.en %></span>
     </li>
     <% }); %>
   </ul>

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title data-i18n="createItemTitle" data-i18n-vars="<%= JSON.stringify({ schema: it.schema.label }) %>"><%= it.t('createItemTitle', { schema: it.schema.label }) %></title>
+  <title data-i18n="createItemTitle" data-i18n-vars="<%= JSON.stringify({ schema: it.schema.label }) %>"><%= it.t('createItemTitle', { schema: it.schema.label[it.lang] ?? it.schema.label.en }) %></title>
   <link rel="stylesheet" href="/css/form.css" />
 </head>
 <body>
@@ -12,8 +12,8 @@
     <button type="button" data-lang="fr-ca"<% if (it.lang === 'fr-ca') { %> class="active"<% } %>>FR</button>
   </nav>
   <p><a href="/" data-i18n="backToAllSchemas"><%= it.t('backToAllSchemas') %></a></p>
-  <h1 data-i18n="createItemHeading" data-i18n-vars="<%= JSON.stringify({ schema: it.schema.label }) %>"><%= it.t('createItemHeading', { schema: it.schema.label }) %></h1>
-  <p class="hint"><%= it.schema.description %></p>
+  <h1 data-i18n="createItemHeading" data-i18n-vars="<%= JSON.stringify({ schema: it.schema.label }) %>"><%= it.t('createItemHeading', { schema: it.schema.label[it.lang] ?? it.schema.label.en }) %></h1>
+  <p class="hint" data-label-en="<%= it.schema.description.en %>" data-label-fr-ca="<%= it.schema.description['fr-ca'] ?? '' %>"><%= it.schema.description[it.lang] ?? it.schema.description.en %></p>
 
   <form id="item-form" method="post" action="/items/new/<%= it.schema.id %>" data-schema-id="<%= it.schema.id %>">
     <input type="hidden" name="_csrf" value="<%= it.csrfToken %>" />

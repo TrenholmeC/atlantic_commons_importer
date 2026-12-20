@@ -315,57 +315,77 @@ of resolving to a node (see point 3 below; `<pid>` must be this entry's own
    uses) to a concrete QID — keeping a reference to *which* claim entry
    produced it, so a qualifier's copy-ref (point 3) knows where to copy
    from.
-2. The two endpoints are **not** checked the same way:
-   - `subjectRef` is the item that gets *mutated* — a new statement
-     written onto it — so *any* resolved QID qualifies: a node created in
-     this same submission just as much as a bare pre-existing
-     QID/`{id}`/`{label}` reference.
-   - `valueRef` is only ever *read*, so it's checked against `qidByNode`'s
-     *values* — i.e. must be a node **created in this same submission**.
-     Only ever mutating items this submission actually created, while
-     letting `valueRef` be read freely, is the one check that keeps the
-     feature from silently editing an unrelated existing wiki item as a
-     side effect of some *other* item's `valueRef`.
+2. *Any* resolved QID qualifies for either endpoint — a node created in
+   this same submission just as much as a bare pre-existing
+   QID/`{id}`/`{label}` reference. The two endpoints aren't symmetric in
+   *why* that's safe, though: `subjectRef` is the item that gets
+   *mutated*, so only ever touching items this submission actually
+   created would be the natural restriction there — except `subjectRef`
+   deliberately isn't restricted that way at all (linking a song to an
+   *already-existing* album by QID must still tag that album with "has
+   part" back). `valueRef` is only ever *read*, so there's no mutation
+   risk to restrict in the first place — reading a pre-existing item's
+   QID as a value is no different from any other property value doing
+   the same. A qualifier's own plain `valueRef` is the one exception:
+   it's checked against `qidByNode`'s *values* (same-tree only), simply
+   because nothing concrete needs it relaxed yet.
 3. For each match, resolves every declared qualifier: a plain `valueRef`
-   resolves the same way `valueRef` does (same-tree-only); a
-   `"<pid>.<qualifierPid>"` ref instead reads `<qualifierPid>` straight
-   off the specific claim entry that produced `<pid>`'s endpoint (point 1)
-   and copies its already-`resolved` snak (`snakType`/`dataValue`)
-   verbatim — no same-tree check applies, since nothing is being newly
-   referenced, just carried over. Then calls `WikibaseApiClient.addClaims()`
-   (an `id=<qid>` `wbeditentity`, as opposed to `createItem()`'s
-   `new=item`) to add the declared `pid` on the `subjectRef` item, with the
-   `valueRef` item's QID as the value and every resolved qualifier
-   attached.
+   resolves same-tree-only, as above; a `"<pid>.<qualifierPid>"` ref
+   instead reads `<qualifierPid>` straight off the specific claim entry
+   that produced `<pid>`'s endpoint (point 1) and copies its
+   already-`resolved` snak (`snakType`/`dataValue`) verbatim — no
+   same-tree check applies, since nothing is being newly referenced, just
+   carried over. Then calls `WikibaseApiClient.addClaims()` (an `id=<qid>`
+   `wbeditentity`, as opposed to `createItem()`'s `new=item`) to add the
+   declared `pid` on the `subjectRef` item, with the `valueRef` item's
+   QID as the value and every resolved qualifier attached.
 
 A write failure here is reported non-fatally, as
 `ResolveResult.impliedStatementErrors` (`{ pid, subjectQid, message }`) —
 never as `result.error` — since by the time this pass runs the main
 creation has already fully succeeded.
 
-In `dryRun`/preview mode, the same module has two functions, matching the
-two cases above:
+In `dryRun`/preview mode, the same module has two functions, keyed by
+*where `subjectRef` resolves to*:
 
 - `planImpliedStatementsPreview()` covers `subjectRef` naming a same-tree
   node: describes what *would* be implied (keyed by the `subjectRef`
   nodeId, not QID, since no QIDs exist yet) as an `impliedStatements`
-  array of `{ pid, valueNodeId, qualifiers? }` on the relevant
-  `PreviewNode`.
+  array on the relevant `PreviewNode`.
 - `planImpliedStatementsPreviewOnExistingItems()` covers `subjectRef`
   naming a bare pre-existing QID/`{id}`/`{label}` reference instead —
   since there's no `PreviewNode` for an item outside the tree to attach
-  this to, it's returned as a flat list of `{ qid, pid, valueNodeId,
-  qualifiers? }` instead, wired to
+  this to, it's returned as a flat list instead, wired to
   `ResolveResult.impliedStatementsOnExistingItems`.
 
-Neither ever calls the Wikibase client. Each preview qualifier is `{ pid,
-valueNodeId }` for a plain ref or `{ pid, copiedValue }` for a copy-ref
-(omitted entirely if the qualifier it would copy from is itself still
-unresolved, e.g. a pending `{ label }` search). `valueRef` only ever
-resolves via `childRef`/`ref` entries in either preview plan: a bare
-QID/`{id}` value is always a pre-existing item as far as `valueRef` is
-concerned (point 2 above), so it conservatively never previews as a
-same-tree node there.
+Each entry in either is `{ pid, valueNodeId?, valueQid?, qualifiers? }` —
+`valueNodeId` when `valueRef` resolves to a same-tree node not yet
+created, `valueQid` when it resolves to a bare pre-existing reference
+instead (exactly one of the two is ever present); `planImpliedStatements`
+entries on the `OnExistingItems` list additionally carry the subject's
+own `qid`. Neither function ever calls the Wikibase client. Each preview
+qualifier is `{ pid, valueNodeId }` for a plain ref (qualifier refs stay
+same-tree-only, so there's no `valueQid` form here) or `{ pid,
+copiedValue }` for a copy-ref (omitted entirely if the qualifier it would
+copy from is itself still unresolved, e.g. a pending `{ label }` search).
+
+### Cardinality waiver for an implied-covered inline-created property
+
+This pass runs strictly *after* creation, so it can never itself satisfy
+a `cardinality.min` check performed up front — a required property whose
+only intended source of a value is an ancestor's own `impliedStatements`
+would otherwise make creating that child impossible via the one path
+meant to supply it automatically. `buildTree()` threads a
+`cardinalityWaivers: Set<string>` through each recursive call for an
+inline `{ create }` child: computed, at the point of recursion, as every
+`pid` from the *parent* schema's own `impliedStatements` whose
+`subjectRef` equals the property that caused this child to be created
+(`docs/schema-format.md` "Cardinality and the implied-statements second
+pass"). A pid in that set skips its `cardinality.min` check for that one
+node only — `cardinality.max` is unaffected, and the waiver never applies
+to the root node or a `$ref`'d one (this is scoped to inline `{ create }`
+children specifically, reached through the exact property an
+`impliedStatements` entry names as its `subjectRef`).
 
 ## Partial failure
 

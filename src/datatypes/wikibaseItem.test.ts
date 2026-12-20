@@ -12,8 +12,8 @@ function fakeRegistry(schemas: ItemSchema[]): SchemaRegistry {
 
 const organizationSchema: ItemSchema = {
   id: 'organization',
-  label: 'Organization',
-  description: 'An organization.',
+  label: { en: 'Organization' },
+  description: { en: 'An organization.' },
   labelLanguages: ['en'],
   instanceOf: ['Q50'],
   properties: [],

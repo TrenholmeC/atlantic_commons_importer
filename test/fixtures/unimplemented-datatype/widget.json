@@ -1,7 +1,7 @@
 {
   "id": "widget",
-  "label": "Widget",
-  "description": "Fixture schema exercising a datatype with no registered parser.",
+  "label": { "en": "Widget" },
+  "description": { "en": "Fixture schema exercising a datatype with no registered parser." },
   "labelLanguages": ["en"],
   "properties": [
     {

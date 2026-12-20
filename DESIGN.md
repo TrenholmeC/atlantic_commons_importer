@@ -244,8 +244,9 @@ sub-form and submits the `{ value, qualifiers }` wrapper — see §13 for
 the one combination that still falls back to a bare value (a repeatable
 *and* qualified property). A client-side English/Canadian French
 language switcher stores its preference in the browser's `localStorage`,
-falling back to the browser's own language — see §13 for what else it
-doesn't cover yet (schema-level names).
+falling back to the browser's own language, and covers a schema's own
+bilingual `label`/`description` (§4) the same way it covers property
+labels.
 
 See `docs/web-form.md` for routes, rendering rules, the field-naming
 convention, the i18n mechanism, and testing strategy.
@@ -327,7 +328,3 @@ tree.
 - Undo/"created in error" helper that walks a creation result and offers
   one-click deletion requests (still performed as the user, respecting
   their actual delete rights).
-- Bilingual (`en`/`fr-ca`) `label`/`description` on `ItemSchema` itself,
-  mirroring what `properties.json` already does for property labels (§4)
-  — so a schema's own display name (e.g. "Song"/"Chanson") follows the
-  UI language switcher (§9) too, instead of staying English-only.

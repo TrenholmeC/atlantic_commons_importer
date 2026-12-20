@@ -5,7 +5,17 @@ import { loadSchemas, SchemaRegistry } from './loadSchemas';
 describe('loadSchemas', () => {
   it('loads and validates the bundled schema files', () => {
     const schemas = loadSchemas(path.join(__dirname, 'schemas'));
-    expect(schemas.get('song')?.label).toBe('Song');
+    expect(schemas.get('song')?.label).toEqual({ en: 'Song', 'fr-ca': 'Chanson' });
+  });
+
+  it("requires a schema's own label/description to be bilingual objects, not plain strings", () => {
+    const schemas = loadSchemas(path.join(__dirname, 'schemas'));
+    const album = schemas.get('album');
+    expect(album?.label).toEqual({ en: 'Album', 'fr-ca': 'Album' });
+    expect(album?.description).toEqual({
+      en: 'A collection of co-released songs.',
+      'fr-ca': 'Une collection de chansons publiées ensemble.',
+    });
   });
 
   it('does not require schemas to declare an "instance of" property entry', () => {
@@ -14,6 +24,12 @@ describe('loadSchemas', () => {
       expect(schema.instanceOf?.length).toBeGreaterThan(0);
       expect(schema.properties.some((property) => property.labels.en === 'instance of')).toBe(false);
     }
+  });
+
+  it("rejects a schema whose label/description is a plain string instead of a bilingual { en, 'fr-ca'? } object", () => {
+    expect(() => loadSchemas(path.join(__dirname, '__fixtures__', 'non-bilingual-label'))).toThrow(
+      /Expected object, received string/,
+    );
   });
 
   it('throws when two files declare the same schema id', () => {

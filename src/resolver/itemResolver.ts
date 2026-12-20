@@ -296,6 +296,21 @@ async function buildTree(
   nodeId: string,
   pathPrefix: string,
   depth: number,
+  /**
+   * Pids whose minimum-cardinality check is waived for *this* node, because
+   * the ancestor property that caused it to be inline-created also declares
+   * an `impliedStatements` entry whose `subjectRef` resolves to this very
+   * node (docs/schema-format.md) — i.e. one that will write that pid onto
+   * it automatically, once the whole tree is created. Needed because the
+   * implied-statements pass runs strictly *after* creation succeeds
+   * (docs/resolver.md), so it can never itself satisfy a `cardinality.min`
+   * check performed up front — without this waiver, a required-but-implied
+   * property would make creation impossible via the path meant to satisfy
+   * it automatically. Empty for the root node and any `$ref`'d one (this is
+   * scoped to inline `{ create }` children specifically — see the call site
+   * below).
+   */
+  cardinalityWaivers: Set<string>,
 ): Promise<void> {
   if (depth > MAX_DEPTH) {
     ctx.fieldErrors.push({ path: pathPrefix, message: `Inline creation nesting exceeds the maximum depth of ${MAX_DEPTH}.` });
@@ -337,7 +352,7 @@ async function buildTree(
       ctx.fieldErrors.push({ path: basePath, message: 'Expected an array of values.' });
       continue;
     }
-    if (values.length < propSpec.cardinality.min) {
+    if (values.length < propSpec.cardinality.min && !cardinalityWaivers.has(propSpec.pid)) {
       ctx.fieldErrors.push({
         path: basePath,
         message: `Expected at least ${propSpec.cardinality.min} value(s) for "${propSpec.labels.en}".`,
@@ -441,6 +456,9 @@ async function buildTree(
         }
         dependsOn.add(childNodeId);
         entries.push({ kind: 'childRef', nodeId: childNodeId, qualifiers });
+        const childCardinalityWaivers = new Set(
+          (schema.impliedStatements ?? []).filter((decl) => decl.subjectRef === propSpec.pid).map((decl) => decl.pid),
+        );
         await buildTree(
           createSpec.schemaId,
           { labels: createSpec.labels, descriptions: createSpec.descriptions, properties: createSpec.properties },
@@ -448,6 +466,7 @@ async function buildTree(
           childNodeId,
           valuePath,
           depth + 1,
+          childCardinalityWaivers,
         );
       } else if (parsed.snakType === 'pending-label') {
         const entryIndex = entries.length;
@@ -718,7 +737,7 @@ export async function resolveItem(deps: ResolverDeps, input: ResolveItemInput, o
     nextAutoId: makeAutoIdFactory(),
   };
 
-  await buildTree(input.schemaId, input.payload, ctx, ROOT_NODE_ID, '$', 0);
+  await buildTree(input.schemaId, input.payload, ctx, ROOT_NODE_ID, '$', 0, new Set());
   resolveRefs(ctx);
 
   if (ctx.fieldErrors.length > 0) {

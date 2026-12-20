@@ -176,6 +176,30 @@ existing-item input, with no toggle of its own — though it still renders
 its own qualifier sub-form if it declares one (qualifiers carry no
 further recursion risk).
 
+**Fields the owner schema already sets automatically are omitted.** If
+the outer schema declares an `impliedStatements` entry whose `subjectRef`
+is this property's own pid (`docs/schema-format.md`) — i.e. one that
+resolves its subject to *this* inline-created item — that entry's own
+`pid` is dropped from the nested sub-form entirely
+(`impliedPidsForInlineCreate()` in `renderFields.ts`). The bundled
+`album` schema's "has part" (`P32`) declares two such entries: one
+implies "part of" (`P33`) back onto every song it creates, the other
+copies the album's own "performer" (`P26`) onto it too (`subjectRef:
+"P32", valueRef: "P26"` — the subject is the song, the value is
+whatever the album's *own* `P26` points to). The nested song sub-form
+therefore never offers either field — filling one in would be redundant
+at best (it's set automatically once the tree is created) and misleading
+at worst (a value typed there would be silently overwritten).
+
+This check is scoped to `subjectRef === <this property's pid>`
+specifically, not just "any implied statement with a matching pid" — an
+entry whose `pid` happens to equal a nested field's pid, but whose
+`subjectRef` resolves somewhere else entirely (e.g. back onto the
+performer item itself, rather than onto the song being created), must
+not exclude that field; `renderFields.test.ts` exercises this
+specifically with a synthetic schema, since getting it wrong either way
+is easy to miss by eye.
+
 **No `hidden` attribute server-side.** Without JS, both the existing-item
 input and the create-new sub-form stay fully visible and usable — the
 "whichever one you actually fill in wins" rule below is what makes that
@@ -287,8 +311,19 @@ link.
   same way via `data-label-en`/`data-label-fr-ca` attributes directly on
   its legend span, so e.g. switching to `fr-ca` turns "performer (P26)"
   into "interprète (P26)" exactly like the chrome does.
-- Schema-level `label`/`description` (e.g. "Song") are not bilingual yet
-  and are unaffected by this switch — see DESIGN.md §13.
+- Schema-level `label`/`description` (e.g. "Song"/"Chanson") are bilingual
+  the same way a property's own `labels` are (`docs/schema-format.md`),
+  and follow this same switch: the schema list (`GET /`) and the
+  create-item form's hint paragraph embed them via `data-label-en`/
+  `data-label-fr-ca` attributes exactly like a property's legend does;
+  the page `<title>`/`<h1>` and an inline-create sub-form's legend
+  interpolate a schema's `label` into a chrome string (`{schema}` in
+  `createItemTitle`/`createItemHeading`/`newItemLegend`), so their
+  `data-i18n-vars` carries the *whole* bilingual `{en, "fr-ca"}` object
+  rather than one already-resolved string — `interpolate()` in
+  `public/js/lang-switch.js` picks the right half of an object-valued var
+  itself, keyed by whichever language is being applied, falling back to
+  `en`.
 
 ## Submission
 

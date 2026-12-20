@@ -26,8 +26,8 @@ function fakeRegistry(schemas: ItemSchema[]): SchemaRegistry {
 
 const organizationSchema: ItemSchema = {
   id: 'organization',
-  label: 'Organization',
-  description: 'An organization.',
+  label: { en: 'Organization' },
+  description: { en: 'An organization.' },
   labelLanguages: ['en'],
   instanceOf: ['Q50'],
   properties: [],
@@ -35,8 +35,8 @@ const organizationSchema: ItemSchema = {
 
 const personSchema: ItemSchema = {
   id: 'person',
-  label: 'Person',
-  description: 'A person.',
+  label: { en: 'Person' },
+  description: { en: 'A person.' },
   labelLanguages: ['en'],
   instanceOf: ['Q5'],
   properties: [
@@ -53,8 +53,8 @@ const personSchema: ItemSchema = {
 
 const albumSchema: ItemSchema = {
   id: 'album',
-  label: 'Album',
-  description: 'An album.',
+  label: { en: 'Album' },
+  description: { en: 'An album.' },
   labelLanguages: ['en'],
   instanceOf: ['Q60'],
   properties: [

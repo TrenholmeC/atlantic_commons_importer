@@ -11,8 +11,8 @@ function fakeRegistry(schemas: ItemSchema[]): SchemaRegistry {
 
 const songSchema: ItemSchema = {
   id: 'song',
-  label: 'Song',
-  description: 'A song.',
+  label: { en: 'Song' },
+  description: { en: 'A song.' },
   labelLanguages: ['en', 'fr-ca'],
   instanceOf: ['Q1062'],
   properties: [
@@ -30,8 +30,8 @@ const songSchema: ItemSchema = {
 
 const albumSchema: ItemSchema = {
   id: 'album',
-  label: 'Album',
-  description: 'An album.',
+  label: { en: 'Album' },
+  description: { en: 'An album.' },
   labelLanguages: ['en', 'fr-ca'],
   instanceOf: ['Q1056'],
   properties: [
@@ -47,29 +47,46 @@ const albumSchema: ItemSchema = {
   ],
 };
 
+/**
+ * Mirrors the real bundled album.json: P33 ("part of") is implied onto
+ * every song created via P32 ("has part") — so it should be excluded from
+ * the nested sub-form — plus a second entry whose pid also happens to be
+ * "P26" (same as song's own "performer"), but whose subjectRef is "P26"
+ * (album's own performer), not "P32" — this one must NOT cause "P26" to
+ * be excluded from the nested song sub-form, since it has nothing to do
+ * with the song being created.
+ */
+const albumSchemaWithImplied: ItemSchema = {
+  ...albumSchema,
+  impliedStatements: [
+    { pid: 'P33', subjectRef: 'P32', valueRef: '$self' },
+    { pid: 'P26', subjectRef: 'P26', valueRef: '$self' },
+  ],
+};
+
 const t = translator('en');
 
 describe('toRenderedField', () => {
   it('builds inlineForm from the inline schema\'s own properties when allowInline is true', () => {
     const registry = fakeRegistry([albumSchema, songSchema]);
-    const field = toRenderedField(albumSchema.properties[0], registry, true);
+    const field = toRenderedField(albumSchema.properties[0], registry, true, albumSchema);
 
     expect(field.inlineForm).toBeDefined();
     expect(field.inlineForm?.schemaId).toBe('song');
-    expect(field.inlineForm?.schemaLabel).toBe('Song');
+    expect(field.inlineForm?.schemaLabel).toEqual({ en: 'Song' });
     expect(field.inlineForm?.labelLanguages).toEqual(['en', 'fr-ca']);
     expect(field.inlineForm?.fields.map((f) => f.pid)).toEqual(['P33', 'P26']);
   });
 
   it('does not build inlineForm when allowInline is false (depth cap)', () => {
     const registry = fakeRegistry([albumSchema, songSchema]);
-    const field = toRenderedField(albumSchema.properties[0], registry, false);
+    const field = toRenderedField(albumSchema.properties[0], registry, false, albumSchema);
     expect(field.inlineForm).toBeUndefined();
   });
 
   it('never recurses a second level: the inline schema\'s own inline-creatable field has no inlineForm of its own', () => {
     const registry = fakeRegistry([albumSchema, songSchema]);
-    const field = toRenderedField(albumSchema.properties[0], registry, true);
+    const field = toRenderedField(albumSchema.properties[0], registry, true, albumSchema);
     const nestedPartOf = field.inlineForm?.fields.find((f) => f.pid === 'P33');
     expect(nestedPartOf?.allowInlineCreation).toBe(true); // still declared...
     expect(nestedPartOf?.inlineForm).toBeUndefined(); // ...but never expanded.
@@ -77,13 +94,31 @@ describe('toRenderedField', () => {
 
   it('omits inlineForm entirely when the schema has no properties with allowInlineCreation', () => {
     const registry = fakeRegistry([songSchema]);
-    const field = toRenderedField(songSchema.properties[1], registry, true); // P26, plain
+    const field = toRenderedField(songSchema.properties[1], registry, true, songSchema); // P26, plain
     expect(field.inlineForm).toBeUndefined();
+  });
+
+  it('omits a nested field the owner schema already sets via an implied statement whose subjectRef matches this property', () => {
+    const registry = fakeRegistry([albumSchemaWithImplied, songSchema]);
+    const field = toRenderedField(albumSchemaWithImplied.properties[0], registry, true, albumSchemaWithImplied);
+    // P33 ("part of") is implied (subjectRef: "P32" === this property's own
+    // pid) -> excluded. P26 ("performer") is untouched by that: the OTHER
+    // implied entry shares its pid by coincidence, but its subjectRef is
+    // "P26", not "P32", so it describes a completely different
+    // relationship (album's own performer) and must not exclude anything
+    // from *this* property's nested sub-form.
+    expect(field.inlineForm?.fields.map((f) => f.pid)).toEqual(['P26']);
+  });
+
+  it('does not exclude anything when the owner schema declares no impliedStatements at all', () => {
+    const registry = fakeRegistry([albumSchema, songSchema]);
+    const field = toRenderedField(albumSchema.properties[0], registry, true, albumSchema);
+    expect(field.inlineForm?.fields.map((f) => f.pid)).toEqual(['P33', 'P26']);
   });
 
   it('always populates qualifierFields regardless of the property\'s own repeatability (the lifted restriction)', () => {
     const registry = fakeRegistry([albumSchema, songSchema]);
-    const field = toRenderedField(albumSchema.properties[0], registry, true);
+    const field = toRenderedField(albumSchema.properties[0], registry, true, albumSchema);
     expect(field.repeatable).toBe(true);
     expect(field.qualifierFields.map((q) => q.pid)).toEqual(['P34']);
   });
@@ -92,7 +127,7 @@ describe('toRenderedField', () => {
 describe('renderFieldsHtml', () => {
   it('renders a repeatable, qualified, inline-creatable field with the indexed wrapper shape', () => {
     const registry = fakeRegistry([albumSchema, songSchema]);
-    const fields = albumSchema.properties.map((p) => toRenderedField(p, registry, true));
+    const fields = albumSchema.properties.map((p) => toRenderedField(p, registry, true, albumSchema));
     const html = renderFieldsHtml(fields, 'en', t);
 
     expect(html).toContain('data-repeatable="1"');
@@ -108,7 +143,7 @@ describe('renderFieldsHtml', () => {
 
   it('renders the existing/create-new toggle and nested sub-form fields for an inline-creatable field', () => {
     const registry = fakeRegistry([albumSchema, songSchema]);
-    const fields = albumSchema.properties.map((p) => toRenderedField(p, registry, true));
+    const fields = albumSchema.properties.map((p) => toRenderedField(p, registry, true, albumSchema));
     const html = renderFieldsHtml(fields, 'en', t);
 
     expect(html).toContain('name="inline-toggle-P32-0" value="existing" checked');
@@ -122,6 +157,23 @@ describe('renderFieldsHtml', () => {
     expect(html).toContain('name="properties[P32][0][create][properties][P33][]"');
     expect(html).not.toContain('inline-toggle-P32-0-create');
     expect(html).toContain('name="properties[P32][0][create][properties][P26][]"');
+  });
+
+  it('never marks a nested sub-form field required, even one with cardinality.min > 0', () => {
+    // Regression test: P26 here is required (cardinality.min: 1), and lives
+    // inside an .inline-create-form that starts out `hidden` by default
+    // (existing-item mode). A `required` field inside a hidden container
+    // can't be focused for the native validation bubble, which some
+    // browsers treat as a hard error that blocks the whole form from
+    // submitting at all ("An invalid form control ... is not focusable"),
+    // even though the server still enforces cardinality.min itself.
+    const registry = fakeRegistry([albumSchema, songSchema]);
+    const fields = albumSchema.properties.map((p) => toRenderedField(p, registry, true, albumSchema));
+    const html = renderFieldsHtml(fields, 'en', t);
+
+    const nestedP26Input = html.match(/<input[^>]*name="properties\[P32\]\[0\]\[create\]\[properties\]\[P26\]\[\]"[^>]*\/>/)?.[0];
+    expect(nestedP26Input).toBeDefined();
+    expect(nestedP26Input).not.toContain('required');
   });
 
   it('nests the inline schema\'s own qualifier under [create][properties][pid], not a mangled outer path', () => {
@@ -139,7 +191,7 @@ describe('renderFieldsHtml', () => {
       ],
     };
     const registry = fakeRegistry([albumSchema, songWithQualifiedPartOf]);
-    const fields = albumSchema.properties.map((p) => toRenderedField(p, registry, true));
+    const fields = albumSchema.properties.map((p) => toRenderedField(p, registry, true, albumSchema));
     const html = renderFieldsHtml(fields, 'en', t);
 
     expect(html).toContain('name="properties[P32][0][create][properties][P33][0][qualifiers][P45][]"');
@@ -149,14 +201,14 @@ describe('renderFieldsHtml', () => {
   it('leaves a plain (non-qualified, non-inline) field rendering exactly as before', () => {
     const plainOnly: ItemSchema = {
       id: 'widget',
-      label: 'Widget',
-      description: 'A widget.',
+      label: { en: 'Widget' },
+      description: { en: 'A widget.' },
       labelLanguages: ['en'],
       instanceOf: ['Q1'],
       properties: [{ pid: 'P99', datatype: 'string', labels: { en: 'note' }, cardinality: { min: 0, max: null } }],
     };
     const registry = fakeRegistry([plainOnly]);
-    const fields = plainOnly.properties.map((p) => toRenderedField(p, registry, true));
+    const fields = plainOnly.properties.map((p) => toRenderedField(p, registry, true, plainOnly));
     const html = renderFieldsHtml(fields, 'en', t);
 
     expect(html).toContain('name="properties[P99][]"');

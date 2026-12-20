@@ -33,8 +33,8 @@ function fakeRegistry(schemas: ItemSchema[]): SchemaRegistry {
 
 const organizationSchema: ItemSchema = {
   id: 'organization',
-  label: 'Organization',
-  description: 'An organization.',
+  label: { en: 'Organization' },
+  description: { en: 'An organization.' },
   labelLanguages: ['en'],
   instanceOf: ['Q50'],
   properties: [
@@ -51,8 +51,8 @@ const organizationSchema: ItemSchema = {
 
 const personSchema: ItemSchema = {
   id: 'person',
-  label: 'Person',
-  description: 'A person.',
+  label: { en: 'Person' },
+  description: { en: 'A person.' },
   labelLanguages: ['en'],
   instanceOf: ['Q5'],
   properties: [
@@ -98,8 +98,8 @@ const personSchema: ItemSchema = {
 /** Declares "part of" (P33) implying a reciprocal "has part" (P46) on the target, mirroring the bundled song schema's example. */
 const albumSchema: ItemSchema = {
   id: 'album',
-  label: 'Album',
-  description: 'An album-like item, used to exercise impliedStatements.',
+  label: { en: 'Album' },
+  description: { en: 'An album-like item, used to exercise impliedStatements.' },
   labelLanguages: ['en'],
   instanceOf: ['Q60'],
   properties: [
@@ -919,5 +919,99 @@ describe('resolveItem — implied statements', () => {
     expect(result.dryRun).toBe(true);
     expect(result.impliedStatementsOnExistingItems).toEqual([{ qid: 'Q555', pid: 'P46', valueNodeId: ROOT_NODE_ID }]);
     expect(result.nodes.every((n) => n.impliedStatements.length === 0)).toBe(true);
+  });
+});
+
+/**
+ * A required property on the inline-created child can be covered by the
+ * parent's own impliedStatements — the implied-statements pass runs only
+ * after creation already succeeded, so it can never itself satisfy a
+ * cardinality.min check performed up front; this waiver exists so a
+ * required-but-implied property doesn't make inline creation through that
+ * exact path impossible (docs/schema-format.md "Implied statements").
+ */
+describe('resolveItem — cardinality waiver for an implied-covered inline-created property', () => {
+  const venueSchema: ItemSchema = {
+    id: 'venue',
+    label: { en: 'Venue' },
+    description: { en: 'A venue.' },
+    labelLanguages: ['en'],
+    instanceOf: ['Q70'],
+    properties: [
+      { pid: 'P60', datatype: 'wikibase-item', labels: { en: 'hosted by' }, cardinality: { min: 1, max: 1 } },
+      { pid: 'P64', datatype: 'string', labels: { en: 'opened' }, cardinality: { min: 1, max: 1 } },
+    ],
+  };
+
+  const eventSchema: ItemSchema = {
+    id: 'event',
+    label: { en: 'Event' },
+    description: { en: 'An event, used to exercise the cardinality waiver.' },
+    labelLanguages: ['en'],
+    instanceOf: ['Q71'],
+    properties: [
+      {
+        pid: 'P62',
+        datatype: 'wikibase-item',
+        labels: { en: 'held at' },
+        cardinality: { min: 0, max: 1 },
+        allowInlineCreation: true,
+        inlineSchema: 'venue',
+      },
+    ],
+    impliedStatements: [{ pid: 'P60', subjectRef: 'P62', valueRef: '$self' }],
+  };
+
+  beforeEach(() => {
+    deps.schemas = fakeRegistry([eventSchema, venueSchema]);
+  });
+
+  it('does not require a value for a required property the parent implies onto the inline-created child', async () => {
+    const result = await resolveItem(
+      deps,
+      {
+        schemaId: 'event',
+        payload: {
+          labels: { en: 'Concert' },
+          // P60 ("hosted by") omitted — covered by event's own
+          // impliedStatements (subjectRef: P62, same as this property).
+          properties: { P62: [{ create: { labels: { en: 'The Venue' }, properties: { P64: ['1995'] } } }] },
+        },
+      },
+      { dryRun: true },
+    );
+
+    expect(result.dryRun).toBe(true);
+    expect(result.nodes.map((n) => n.schemaId)).toEqual(['venue', 'event']);
+  });
+
+  it('still enforces cardinality.min for a required property the parent does not imply onto it', async () => {
+    const err = await expectValidationError(deps, {
+      schemaId: 'event',
+      payload: {
+        labels: { en: 'Concert' },
+        // P60 omitted (waived, fine) but P64 ("opened") is also required
+        // and nothing implies it — the waiver is scoped to exactly the
+        // implied pid, not "skip all validation for this child".
+        properties: { P62: [{ create: { labels: { en: 'The Venue' } } }] },
+      },
+    });
+    expect(err.fields).toEqual(expect.arrayContaining([expect.objectContaining({ path: '$.properties.P62[0].properties.P64' })]));
+  });
+
+  it('still requires a value when the inline-created child is reached through a property the parent does not imply onto', async () => {
+    const otherEventSchema: ItemSchema = {
+      ...eventSchema,
+      id: 'other-event',
+      properties: [{ ...eventSchema.properties[0], pid: 'P63' }], // same shape, different pid — not the implied subjectRef
+      impliedStatements: [{ pid: 'P60', subjectRef: 'P62', valueRef: '$self' }], // still only covers P62, not P63
+    };
+    deps.schemas = fakeRegistry([otherEventSchema, venueSchema]);
+
+    const err = await expectValidationError(deps, {
+      schemaId: 'other-event',
+      payload: { labels: { en: 'Concert' }, properties: { P63: [{ create: { labels: { en: 'The Venue' } } }] } },
+    });
+    expect(err.fields).toEqual(expect.arrayContaining([expect.objectContaining({ path: '$.properties.P63[0].properties.P60' })]));
   });
 });

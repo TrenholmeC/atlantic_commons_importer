@@ -98,7 +98,7 @@ export function createFormRouter(registry: SchemaRegistry): Router {
     }
 
     const csrfToken = ensureCsrfToken(req.session);
-    const fields = schema.properties.map((prop) => toRenderedField(prop, registry, true));
+    const fields = schema.properties.map((prop) => toRenderedField(prop, registry, true, schema));
     const fieldsHtml = renderFieldsHtml(fields, lang, t);
 
     res.type('html').send(eta.render('form', { schema, fieldsHtml, csrfToken, lang, t, i18nJson: I18N_JSON }));

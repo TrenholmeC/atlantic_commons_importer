@@ -1,7 +1,10 @@
 {
   "id": "album",
-  "label": "Album",
-  "description": "A collection of co-released songs.",
+  "label": { "en": "Album", "fr-ca": "Album" },
+  "description": {
+    "en": "A collection of co-released songs.",
+    "fr-ca": "Une collection de chansons publiées ensemble."
+  },
   "labelLanguages": ["en", "fr-ca"],
   "instanceOf": ["Q1056"],
   "properties": [
@@ -30,6 +33,11 @@
       "qualifiers": [
         { "pid": "P34", "valueRef": "P32.P34" }
       ]
+    },
+    {
+      "pid": "P26",
+      "subjectRef": "P32",
+      "valueRef": "P26"
     }
   ]
 }

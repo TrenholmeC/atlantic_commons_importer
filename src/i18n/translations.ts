@@ -1,8 +1,15 @@
+import type { LocalizedText } from '../schema/schemaTypes';
+
 export const UI_LANGUAGES = ['en', 'fr-ca'] as const;
 export type UiLang = (typeof UI_LANGUAGES)[number];
 
 export function isUiLang(value: unknown): value is UiLang {
   return typeof value === 'string' && (UI_LANGUAGES as readonly string[]).includes(value);
+}
+
+/** Picks the current UI language's text out of a bilingual `LocalizedText` (e.g. a schema's own `label`/`description`), falling back to `en` when there's no `fr-ca` translation yet. */
+export function pickLocalized(text: LocalizedText, lang: UiLang): string {
+  return text[lang] ?? text.en;
 }
 
 /**

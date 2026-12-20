@@ -17,8 +17,11 @@ extension could *generate* one from an EntitySchema (see DESIGN.md §13).
 // not assumed from another wiki's numbering.
 {
   "id": "person",
-  "label": "Person",
-  "description": "A human being, with basic biographical statements.",
+  "label": { "en": "Person", "fr-ca": "Personne" },
+  "description": {
+    "en": "A human being, with basic biographical statements.",
+    "fr-ca": "Un être humain, avec des déclarations biographiques de base."
+  },
   "labelLanguages": ["en", "fr-ca"],   // which label/description languages the form exposes
   "instanceOf": ["Q10"],               // auto-added "instance of" statement(s); see below
   "properties": [
@@ -70,6 +73,16 @@ property has a Canadian French translation yet (`P40` above has none).
 anywhere a language code is needed (schema `labelLanguages`, property
 `labels`), since atlanticcommons.ca serves Atlantic Canada's Francophone
 communities, not metropolitan France.
+
+A schema's own top-level `label`/`description` — its display name, e.g.
+"Person"/"Personne" above — use this exact same bilingual shape (`en`
+required, `fr-ca` optional), rather than being plain strings. This is
+*not* the same thing as `labelLanguages`: `labelLanguages` controls which
+languages the *item being created* gets a label/description in, while a
+schema's own `label`/`description` are fixed metadata about the schema
+itself, shown in the schema list and the create-item form's title/heading
+(`docs/web-form.md` "UI language switcher"), and follow the UI language
+switcher the same way a property's own `labels` do.
 
 `loadSchemas()` reads `properties.json` first, then enriches every
 property entry it parses out of the directory's schema files with the
@@ -220,27 +233,28 @@ value resolves to on this node"):
 For every node created under this schema, `subjectRef` and `valueRef` are
 resolved against that node, and the resolver adds a `P46` ("has part")
 statement on the `subjectRef` item (the album), with the `valueRef` item
-(this song) as its value. The two endpoints are **not** symmetric:
+(this song) as its value. Both resolve to *any* QID the named property
+has, full stop — a node created in this same submission (inline
+`{ create: {...} }` or an in-payload `$ref`) just as much as a bare
+pre-existing QID/`{id}`/`{label}` reference:
 
-- `subjectRef` is the item that gets *mutated*, so it resolves to
-  whatever QID the property names, full stop — a node created in this
-  same submission (inline `{ create: {...} }` or an in-payload `$ref`)
-  just as much as a bare pre-existing QID/`{id}`/`{label}` reference.
-  Linking a song to an *already-existing* album by typing its QID still
-  gets the album tagged with "has part" back.
-- `valueRef` (and every qualifier's `valueRef`) is only ever *read*, never
-  written to, so it stays scoped to items created in this same
-  submission. Only ever mutating items this submission actually created
-  is the one guarantee that keeps this feature from silently editing an
-  unrelated existing wiki item as a side effect of some *other* item's
-  `valueRef`.
+- Linking a song to an *already-existing* album by typing its QID still
+  gets that album tagged with "has part" back (`subjectRef` is the thing
+  actually *mutated*, so this matters for correctness).
+- An album's `impliedStatements` can likewise copy its own, already
+  existing, performer onto every song it implies one onto — `valueRef` is
+  only ever *read*, so there's no safety reason to restrict it to
+  same-submission items the way `subjectRef`'s mutation target has to be
+  (see "Why same-tree doesn't matter for `valueRef`" below).
 
 When `subjectRef` names a pre-existing item rather than a tree node,
 dry-run preview has nothing to attach the "would add this statement" info
 to (no `PreviewNode` exists for an item outside the tree) — it's reported
 separately, as a flat `impliedStatementsOnExistingItems: [{ qid, pid,
-valueNodeId, qualifiers? }]` array alongside `nodes`, rather than nested
-under one of them.
+valueNodeId?, valueQid?, qualifiers? }]` array alongside `nodes`, rather
+than nested under one of them. `valueRef` previews the same way either
+way: `valueNodeId` when it resolves to a same-tree node not yet created,
+`valueQid` when it resolves to a bare pre-existing reference instead.
 
 It's declared once at the schema root rather than on the property that
 happens to supply one endpoint, since neither endpoint need be "this
@@ -251,8 +265,10 @@ An entry may also carry `qualifiers`, each a `{ pid, valueRef }` pair
 resolved against the same node, in one of two ways:
 
 - A plain `valueRef` (`"$self"` or a property pid) resolves to another
-  same-tree node's QID exactly like `subjectRef`/`valueRef` do — e.g. to
-  carry a different item over onto the implied statement as a qualifier:
+  **same-tree** node's QID only — unlike `subjectRef`/`valueRef`
+  themselves, a qualifier's plain ref stays scoped to this submission,
+  since there's no concrete motivating case for relaxing it and staying
+  conservative there costs nothing:
 
   ```jsonc
   { "pid": "P50", "valueRef": "P26" }  // e.g. a "performer" (P26), carried onto the implied statement
@@ -302,6 +318,37 @@ actually declares, and a value-copying ref's `<qualifierPid>` must be a
 qualifier that property actually declares. `loadSchemas()` rejects the
 schema at load time otherwise, with a clear error naming the offending
 pid or ref.
+
+### Why same-tree doesn't matter for `valueRef`
+
+The same-tree restriction exists for exactly one reason: so this feature
+never silently edits an unrelated, already-existing wiki item as a side
+effect of creating something else. That reason only ever applies to
+`subjectRef`, since that's the one endpoint the resolver actually writes
+*to*. `valueRef` only ever supplies a value — reading a pre-existing
+item's QID to use as a value is no different from an ordinary property
+value doing the same thing, so restricting it bought nothing except
+making a real use case (an album's own `impliedStatements` copying its
+own, already-existing, performer onto every song it creates — the album
+schema's second `impliedStatements` entry) impossible, since an album's
+performer is essentially always a pre-existing item, never one
+inline-created in the very same submission. A qualifier's plain
+`valueRef` keeps the restriction anyway, simply because nothing concrete
+needs it relaxed yet — it's free to stay conservative there until
+something does.
+
+### Cardinality and the implied-statements second pass
+
+Since the implied-statements pass runs strictly *after* the whole tree
+has been created (see `docs/resolver.md`), it can never itself satisfy a
+property's `cardinality.min` at creation time — a required property whose
+only source of a value is an ancestor's `impliedStatements` entry would
+otherwise make that property impossible to actually create. So when an
+inline-created node's own property pid matches an `impliedStatements`
+entry's `pid` whose `subjectRef` is the ancestor property that created
+it, that pid's `cardinality.min` is waived for that one node — the web
+form (`docs/web-form.md` "Inline item creation") relies on exactly this
+to justify not even offering that field in its inline-create sub-form.
 
 A top-level `GET /api/schemas` lists available schemas; `GET
 /api/schemas/:id` returns one, for clients that want to build their own UI

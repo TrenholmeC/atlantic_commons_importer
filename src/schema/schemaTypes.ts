@@ -32,18 +32,29 @@ export const datatypeSchema = z.enum([
 export type Datatype = z.infer<typeof datatypeSchema>;
 
 /**
- * A property's label is likewise intrinsic to the property, not to any one
- * schema that uses it — so, like datatype, it lives in the global
- * properties.json instead of being repeated per schema. `en` is required;
- * `fr-ca` (Canadian French — the project's French, per DESIGN.md §1) is
- * optional since not every property has a translation yet.
+ * Bilingual (`en`/`fr-ca`) text, `en` required and `fr-ca` optional since not
+ * every string has a Canadian French translation yet (Canadian French — the
+ * project's French, per DESIGN.md §1 — is the only French variant used
+ * anywhere this shape appears). Used both for a property's own label
+ * (properties.json, see `propertyLabelsSchema` below) and for an `ItemSchema`
+ * own `label`/`description` (DESIGN.md §13), which are otherwise unrelated
+ * but happen to need the exact same shape.
  */
-export const propertyLabelsSchema = z.object({
+export const localizedTextSchema = z.object({
   en: z.string(),
   'fr-ca': z.string().optional(),
 });
 
-export type PropertyLabels = z.infer<typeof propertyLabelsSchema>;
+export type LocalizedText = z.infer<typeof localizedTextSchema>;
+
+/**
+ * A property's label is likewise intrinsic to the property, not to any one
+ * schema that uses it — so, like datatype, it lives in the global
+ * properties.json instead of being repeated per schema.
+ */
+export const propertyLabelsSchema = localizedTextSchema;
+
+export type PropertyLabels = LocalizedText;
 
 /**
  * A qualifier attachable to individual values of a property's statements
@@ -171,8 +182,9 @@ export const propertySpecSchema = z.object({
 
 export const itemSchemaSchema = z.object({
   id: z.string(),
-  label: z.string(),
-  description: z.string(),
+  /** The schema's own display name/description (DESIGN.md §13), bilingual like a property's own `labels` — distinct from `labelLanguages`, which is which languages the *item being created* gets a label/description in. */
+  label: localizedTextSchema,
+  description: localizedTextSchema,
   labelLanguages: z.array(z.string()).min(1),
   instanceOf: z.array(z.string()).optional(),
   properties: z.array(propertySpecSchema),

@@ -1,12 +1,21 @@
 {
   "id": "widget",
-  "label": "Widget",
-  "description": "References a property with no entry in properties.json.",
-  "labelLanguages": ["en"],
+  "label": {
+    "en": "Widget"
+  },
+  "description": {
+    "en": "References a property with no entry in properties.json."
+  },
+  "labelLanguages": [
+    "en"
+  ],
   "properties": [
     {
       "pid": "P99",
-      "cardinality": { "min": 0, "max": 1 }
+      "cardinality": {
+        "min": 0,
+        "max": 1
+      }
     }
   ]
 }

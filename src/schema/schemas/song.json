@@ -1,7 +1,10 @@
 {
   "id": "song",
-  "label": "Song",
-  "description": "A stand alone song or a track from an album.",
+  "label": { "en": "Song", "fr-ca": "Chanson" },
+  "description": {
+    "en": "A stand alone song or a track from an album.",
+    "fr-ca": "Une chanson autonome ou une piste d'un album."
+  },
   "labelLanguages": ["en", "fr-ca"],
   "instanceOf": ["Q1062"],
   "properties": [
